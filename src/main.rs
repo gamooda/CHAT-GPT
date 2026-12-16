@@ -573,6 +573,7 @@ async fn open_chatgpt(
 
     if let Some(existing) = app.get_webview_window("chat") {
         existing.close().map_err(|error| error.to_string())?;
+        tokio::time::sleep(Duration::from_millis(350)).await;
     }
 
     let proxy_port = if settings.enabled {
