@@ -32,8 +32,11 @@ const RETURN_BUTTON_SCRIPT: &str = r#"
         button.onclick = () => { location.href = "https://chatgpt-desktop.invalid/settings"; };
         document.body.appendChild(button);
     };
-    new MutationObserver(mount).observe(document.documentElement, { childList: true, subtree: true });
-    mount();
+    document.addEventListener("DOMContentLoaded", () => {
+        const observer = new MutationObserver(mount);
+        if (document.body) observer.observe(document.body, { childList: true, subtree: true });
+        mount();
+    });
 })();
 "#;
 
@@ -143,7 +146,13 @@ fn build_http_proxy_url(settings: &ProxySettings, port: u16) -> String {
     } else {
         "socks5"
     };
-    format!("{scheme}://{}:{port}", settings.host.trim())
+    let host = settings.host.trim();
+    let host = if host.contains(':') && !host.starts_with('[') {
+        format!("[{host}]")
+    } else {
+        host.to_string()
+    };
+    format!("{scheme}://{host}:{port}")
 }
 
 fn build_test_client(settings: &ProxySettings) -> Result<Client, String> {
@@ -152,9 +161,20 @@ fn build_test_client(settings: &ProxySettings) -> Result<Client, String> {
         .user_agent(USER_AGENT);
     if settings.enabled {
         let port = validate_settings(settings)?;
-        let mut proxy = Proxy::all(build_http_proxy_url(settings, port))
+        let mut proxy_url = Url::parse(&build_http_proxy_url(settings, port))
             .map_err(|error| error.to_string())?;
-        if !settings.username.is_empty() || !settings.password.is_empty() {
+        let is_socks5 = settings.protocol.eq_ignore_ascii_case("SOCKS5");
+        let has_credentials = !settings.username.is_empty() || !settings.password.is_empty();
+        if is_socks5 && has_credentials {
+            proxy_url
+                .set_username(&settings.username)
+                .map_err(|_| "Не удалось установить логин SOCKS5.".to_string())?;
+            proxy_url
+                .set_password(Some(&settings.password))
+                .map_err(|_| "Не удалось установить пароль SOCKS5.".to_string())?;
+        }
+        let mut proxy = Proxy::all(proxy_url.as_str()).map_err(|error| error.to_string())?;
+        if !is_socks5 && has_credentials {
             proxy = proxy.basic_auth(&settings.username, &settings.password);
         }
         builder = builder.proxy(proxy);
@@ -259,7 +279,7 @@ async fn read_http_head<R: AsyncRead + Unpin>(stream: &mut R) -> io::Result<Vec<
         let value = stream.read_u8().await?;
         result.push(value);
         let length = result.len();
-        if length >= 4 && result[length - 4..] == *b"\r\n\r\n" {
+        if length >= 4 && &result[length - 4..] == b"\r\n\r\n" {
             return Ok(result);
         }
         if length > 65536 {
@@ -279,7 +299,7 @@ fn status_code(head: &[u8]) -> Option<u16> {
 }
 
 fn authority_parts(authority: &str) -> io::Result<(String, u16)> {
-    let url = Url::parse(&format!("http://{authority}")).map_err(invalid_data)?;
+    let url = Url::parse(&format!("http://{authority}")).map_err(|error| invalid_data(error.to_string()))?;
     let host = url
         .host_str()
         .ok_or_else(|| invalid_data("Не удалось определить адрес назначения."))?
@@ -467,7 +487,7 @@ async fn process_proxy_client(
         return Ok(());
     }
 
-    let url = Url::parse(target).map_err(invalid_data)?;
+    let url = Url::parse(target).map_err(|error| invalid_data(error.to_string()))?;
     let host = url
         .host_str()
         .ok_or_else(|| invalid_data("Не удалось определить хост HTTP-запроса."))?
