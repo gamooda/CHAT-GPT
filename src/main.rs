@@ -458,7 +458,7 @@ async fn process_proxy_client(
         .port
         .trim()
         .parse::<u16>()
-        .map_err(invalid_data)?;
+        .map_err(|error| invalid_data(error.to_string()))?;
 
     if method.eq_ignore_ascii_case("CONNECT") {
         let (host, destination_port) = authority_parts(target)?;
