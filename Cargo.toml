@@ -1,0 +1,19 @@
+[package]
+name = "chatgpt-desktop"
+version = "0.1.1"
+description = "Portable ChatGPT desktop app"
+edition = "2021"
+rust-version = "1.77.2"
+build = "build.rs"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+
+[profile.release]
+strip = true
+lto = true
+codegen-units = 1
+opt-level = "z"
