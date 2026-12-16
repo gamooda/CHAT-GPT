@@ -17,7 +17,7 @@ use url::Url;
 
 const USER_AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36";
 
-const RETURN_BUTTON_SCRIPT: &str = r#"
+const RETURN_BUTTON_SCRIPT: &str = r##"
 (() => {
     if (!["chatgpt.com", "auth.openai.com", "accounts.google.com"].some(host => location.hostname === host || location.hostname.endsWith("." + host))) return;
     const mount = () => {
@@ -38,7 +38,7 @@ const RETURN_BUTTON_SCRIPT: &str = r#"
         mount();
     });
 })();
-"#;
+"##;
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(default)]
