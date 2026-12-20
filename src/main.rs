@@ -558,7 +558,10 @@ fn apply_quick_fixes_blocking(instance_id: String) -> Result<String, String> {
         if parent_device.is_controller {
             break;
         }
-        if !power_ids.iter().any(|id| id.eq_ignore_ascii_case(&parent_device.instance_id)) {
+        let parent_upper = parent_device.instance_id.to_ascii_uppercase();
+        if (parent_upper.starts_with("USB\\") || parent_upper.starts_with("HID\\"))
+            && !power_ids.iter().any(|id| id.eq_ignore_ascii_case(&parent_device.instance_id))
+        {
             power_ids.push(parent_device.instance_id.clone());
         }
         if is_base_usb_keyboard_device(parent_device) {
