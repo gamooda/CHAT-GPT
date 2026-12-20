@@ -195,7 +195,7 @@ fn run_powershell(script: &str) -> Result<(), String> {
             match child.try_wait() {
                 Ok(Some(status)) if status.success() => return Ok(()),
                 Ok(Some(status)) => return Err(format!("PowerShell завершился с кодом {}.", status)),
-                Ok(None) if started.elapsed() < Duration::from_secs(5) => thread::sleep(Duration::from_millis(40)),
+                Ok(None) if started.elapsed() < Duration::from_millis(4900) => thread::sleep(Duration::from_millis(40)),
                 Ok(None) => {
                     let _ = child.kill();
                     let _ = child.wait();
