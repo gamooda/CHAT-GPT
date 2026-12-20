@@ -3,15 +3,16 @@
 use base64::Engine;
 use chrono::Local;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 use std::collections::{HashMap, HashSet};
-use std::process::Command;
+use std::process::{Command, Stdio};
 #[cfg(target_os = "windows")]
 use std::os::windows::process::CommandExt;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
+
+mod native;
 use tauri::{Emitter, State};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -45,6 +46,7 @@ struct LogEvent {
     level: String,
     source: String,
     event_id: Option<u32>,
+    record_id: Option<u64>,
     category: String,
     message: String,
     instance_id: Option<String>,
@@ -88,7 +90,44 @@ struct ReportResult {
 
 struct MonitorState {
     running: Arc<AtomicBool>,
+    device_busy: Arc<AtomicBool>,
+    event_busy: Arc<AtomicBool>,
+    repair_busy: Arc<AtomicBool>,
     events: Arc<Mutex<Vec<LogEvent>>>,
+}
+
+struct BusyReset(Arc<AtomicBool>);
+
+impl Drop for BusyReset {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::SeqCst);
+    }
+}
+
+async fn run_blocking<T, F>(timeout: Duration, job: F) -> Result<T, String>
+where
+    T: Send + 'static,
+    F: FnOnce() -> Result<T, String> + Send + 'static,
+{
+    match tokio::time::timeout(timeout, tokio::task::spawn_blocking(job)).await {
+        Ok(Ok(result)) => result,
+        Ok(Err(error)) => Err(format!("Фоновая задача завершилась с ошибкой: {error}")),
+        Err(_) => Err(format!("Операция превысила таймаут {} мс. UI продолжает работать; проверьте журнал.", timeout.as_millis())),
+    }
+}
+
+async fn run_guarded<T, F>(busy: Arc<AtomicBool>, timeout: Duration, job: F) -> Result<T, String>
+where
+    T: Send + 'static,
+    F: FnOnce() -> Result<T, String> + Send + 'static,
+{
+    if busy.compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst).is_err() {
+        return Err("Предыдущая операция этого типа ещё выполняется.".to_string());
+    }
+    run_blocking(timeout, move || {
+        let _reset = BusyReset(busy);
+        job()
+    }).await
 }
 
 fn hidden_command(program: &str) -> Command {
@@ -98,312 +137,30 @@ fn hidden_command(program: &str) -> Command {
     command
 }
 
-const SCAN_SCRIPT: &str = r#"
-$ErrorActionPreference = 'SilentlyContinue'
-$ProgressPreference = 'SilentlyContinue'
-[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false
-$OutputEncoding = [Console]::OutputEncoding
-function Get-DeviceValue($instanceId, $keyName) {
-    try {
-        $item = Get-PnpDeviceProperty -InstanceId $instanceId -KeyName $keyName -ErrorAction Stop
-        return $item.Data
-    } catch {
-        return $null
-    }
+fn collect_devices() -> Result<Vec<Device>, String> {
+    native::collect_devices()
 }
-$all = @(Get-PnpDevice -ErrorAction SilentlyContinue)
-$cimMap = @{}
-foreach ($item in @(Get-CimInstance -ClassName Win32_PnPEntity -ErrorAction SilentlyContinue)) {
-    if ($item.PNPDeviceID) {
-        $cimMap[[string]$item.PNPDeviceID] = $item
-    }
-}
-$keyboardMap = @{}
-foreach ($item in @(Get-CimInstance -ClassName Win32_Keyboard -ErrorAction SilentlyContinue)) {
-    if ($item.PNPDeviceID) {
-        $keyboardMap[[string]$item.PNPDeviceID] = $true
-    }
-}
-$allMap = @{}
-foreach ($item in $all) {
-    if ($item.InstanceId) {
-        $allMap[[string]$item.InstanceId] = $item
-    }
-}
-$needed = @{}
-$direct = @($all | Where-Object {
-    $_.InstanceId -match '^(?i:USB|HID)\\' -or
-    $_.Class -match '^(?i:USB|HIDClass|Keyboard)$' -or
-    $_.FriendlyName -match '(?i)A4Tech|KR-3|USB Input Device|keyboard|клавиат'
-})
-foreach ($item in $direct) {
-    $id = [string]$item.InstanceId
-    $needed[$id] = $true
-    $current = $id
-    for ($depth = 0; $depth -lt 8; $depth++) {
-        $parent = Get-DeviceValue $current 'DEVPKEY_Device_Parent'
-        if ([string]::IsNullOrWhiteSpace([string]$parent)) {
-            break
-        }
-        $parent = [string]$parent
-        if ($allMap.ContainsKey($parent)) {
-            $needed[$parent] = $true
-        }
-        $current = $parent
-    }
-}
-$result = @()
-foreach ($item in $all) {
-    $id = [string]$item.InstanceId
-    if (!$needed.ContainsKey($id)) {
-        continue
-    }
-    $cim = $null
-    if ($cimMap.ContainsKey($id)) {
-        $cim = $cimMap[$id]
-    }
-    $parent = Get-DeviceValue $id 'DEVPKEY_Device_Parent'
-    $location = Get-DeviceValue $id 'DEVPKEY_Device_LocationInfo'
-    $driverVersion = Get-DeviceValue $id 'DEVPKEY_Device_DriverVersion'
-    $manufacturer = [string]$item.Manufacturer
-    if ($cim -and $cim.Manufacturer) {
-        $manufacturer = [string]$cim.Manufacturer
-    }
-    if ([string]::IsNullOrWhiteSpace($manufacturer)) {
-        $manufacturer = [string](Get-DeviceValue $id 'DEVPKEY_Device_Manufacturer')
-    }
-    $problem = 0
-    if ($cim -and $null -ne $cim.ConfigManagerErrorCode) {
-        $problem = [int]$cim.ConfigManagerErrorCode
-    }
-    $problemValue = Get-DeviceValue $id 'DEVPKEY_Device_ProblemCode'
-    if ($null -ne $problemValue -and [int]$problemValue -gt 0) {
-        $problem = [int]$problemValue
-    }
-    $present = $true
-    if ($null -ne $item.Present) {
-        $present = [bool]$item.Present
-    }
-    $name = [string]$item.FriendlyName
-    if ([string]::IsNullOrWhiteSpace($name)) {
-        $name = $id
-    }
-    $class = [string]$item.Class
-    $isKeyboard = $keyboardMap.ContainsKey($id) -or $class -match '^(?i:Keyboard)$' -or $name -match '(?i)A4Tech|KR-3|keyboard|клавиат'
-    $isFocus = $name -match '(?i)A4Tech|KR-3|USB Input Device' -or $manufacturer -match '(?i)A4Tech'
-    $isUsb = $id -match '^(?i:USB)\\' -or $class -match '^(?i:USB)$'
-    $isHub = $isUsb -and ($name -match '(?i)hub|root|концентратор' -or [string]$item.Service -match '(?i)^USBHUB')
-    $isController = $name -match '(?i)host controller|USB controller|xHCI|EHCI|OHCI|контроллер USB'
-    $powerSaving = $null
-    $registryPath = 'HKLM:\SYSTEM\CurrentControlSet\Enum\' + $id + '\Device Parameters'
-    if (Test-Path -LiteralPath $registryPath) {
-        $registryData = Get-ItemProperty -LiteralPath $registryPath -ErrorAction SilentlyContinue
-        $powerFlags = @()
-        if ($null -ne $registryData.SelectiveSuspendEnabled) {
-            $powerFlags += [int]$registryData.SelectiveSuspendEnabled
-        }
-        if ($null -ne $registryData.EnhancedPowerManagementEnabled) {
-            $powerFlags += [int]$registryData.EnhancedPowerManagementEnabled
-        }
-        if ($powerFlags.Count -gt 0) {
-            $powerSaving = [bool]($powerFlags -contains 1)
-        }
-    }
-    $status = 'OK'
-    if ($problem -eq 43) {
-        $status = 'Code 43'
-    } elseif ($problem -eq 22) {
-        $status = 'Отключено'
-    } elseif ($problem -gt 0) {
-        $status = 'Ошибка'
-    } elseif (!$present) {
-        $status = 'Отключено'
-    } elseif ([string]$item.Status -ne 'OK' -and ![string]::IsNullOrWhiteSpace([string]$item.Status)) {
-        $status = 'Ошибка'
-    }
-    $vid = $null
-    $pid = $null
-    if ($id -match '(?i)VID_([0-9A-F]{4})') {
-        $vid = $Matches[1].ToUpperInvariant()
-    }
-    if ($id -match '(?i)PID_([0-9A-F]{4})') {
-        $pid = $Matches[1].ToUpperInvariant()
-    }
-    $result += [PSCustomObject]@{
-        instanceId = $id
-        name = $name
-        manufacturer = $manufacturer
-        class = $class
-        status = $status
-        problemCode = $problem
-        present = $present
-        parentInstanceId = if ($parent) { [string]$parent } else { $null }
-        location = if ($location) { [string]$location } else { $null }
-        driverVersion = if ($driverVersion) { [string]$driverVersion } else { $null }
-        service = if ($item.Service) { [string]$item.Service } else { $null }
-        vid = $vid
-        pid = $pid
-        isUsb = [bool]$isUsb
-        isKeyboard = [bool]$isKeyboard
-        isFocus = [bool]$isFocus
-        isHub = [bool]$isHub
-        isController = [bool]$isController
-        powerSaving = $powerSaving
-    }
-}
-$result = @($result | Sort-Object @{Expression={if ($_.isFocus) {0} elseif ($_.isKeyboard) {1} elseif ($_.isHub) {2} else {3}}}, name)
-ConvertTo-Json -InputObject $result -Depth 6 -Compress
-"#;
 
-const EVENTS_SCRIPT: &str = r#"
-$ErrorActionPreference = 'SilentlyContinue'
-$ProgressPreference = 'SilentlyContinue'
-[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false
-$OutputEncoding = [Console]::OutputEncoding
-$items = @(Get-WinEvent -FilterHashtable @{LogName='System'; StartTime=(Get-Date).AddDays(-1)} -MaxEvents 800 -ErrorAction SilentlyContinue | Where-Object {
-    $_.ProviderName -match '(?i)Kernel-PnP|DriverFrameworks-UserMode|USB|Kernel-USB' -or
-    $_.Message -match '(?i)USB|HID|A4Tech|VID_[0-9A-F]{4}|PID_[0-9A-F]{4}'
-} | Select-Object -First 120)
-$result = @()
-foreach ($item in $items) {
-    $message = [string]$item.Message
-    if ([string]::IsNullOrWhiteSpace($message)) {
-        $message = [string]$item.ToXml()
-    }
-    $message = $message -replace '\r?\n', ' '
-    if ($message.Length -gt 1800) {
-        $message = $message.Substring(0, 1800)
-    }
-    $level = switch ([int]$item.Level) {
-        1 { 'Критическая' }
-        2 { 'Ошибка' }
-        3 { 'Предупреждение' }
-        default { 'Информация' }
-    }
-    $category = 'Событие USB/PnP'
-    if ($message -match '(?i)descriptor|дескриптор') {
-        $category = 'Ошибка дескриптора'
-    } elseif ($message -match '(?i)reset|resetting|сброс') {
-        $category = 'Сброс USB'
-    } elseif ($message -match '(?i)not started|failed to start|не удалось запустить|не запущено') {
-        $category = 'Сбой запуска устройства'
-    } elseif ($message -match '(?i)disconnect|removed|отключ') {
-        $category = 'Отключение устройства'
-    } elseif ($item.ProviderName -match '(?i)DriverFrameworks') {
-        $category = 'Сбой HID/драйвера'
-    }
-    $matched = [regex]::Match($message, '(?i)(?:USB|HID)\\VID_[0-9A-F]{4}&PID_[0-9A-F]{4}[^\\s,;]*')
-    $result += [PSCustomObject]@{
-        timestamp = $item.TimeCreated.ToString('yyyy-MM-dd HH:mm:ss.fff')
-        level = $level
-        source = [string]$item.ProviderName
-        eventId = [int]$item.Id
-        category = $category
-        message = $message
-        instanceId = if ($matched.Success) { $matched.Value } else { $null }
-        recordId = [long]$item.RecordId
-    }
+fn collect_events(age_seconds: u64, max_events: usize) -> Result<Vec<LogEvent>, String> {
+    native::collect_events(age_seconds, max_events)
 }
-ConvertTo-Json -InputObject @($result) -Depth 5 -Compress
-"#;
 
-const POWER_SCRIPT: &str = r#"
-$ErrorActionPreference = 'SilentlyContinue'
-$ProgressPreference = 'SilentlyContinue'
-[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false
-$OutputEncoding = [Console]::OutputEncoding
-$text = (powercfg.exe /query SCHEME_CURRENT SUB_USB USBSELECTIVESETTING 2>&1 | Out-String)
-$numbers = @([regex]::Matches($text, '0x([0-9a-fA-F]{8})') | ForEach-Object { [Convert]::ToInt32($_.Groups[1].Value, 16) })
-$ac = $null
-$dc = $null
-if ($numbers.Count -ge 2) {
-    $ac = [bool]($numbers[$numbers.Count - 2] -eq 1)
-    $dc = [bool]($numbers[$numbers.Count - 1] -eq 1)
-}
-$result = [PSCustomObject]@{
-    acEnabled = $ac
-    dcEnabled = $dc
-    raw = $text.Trim()
-}
-ConvertTo-Json -InputObject $result -Depth 3 -Compress
-"#;
-
-const MONITOR_SCRIPT: &str = r#"
-$ErrorActionPreference = 'SilentlyContinue'
-$ProgressPreference = 'SilentlyContinue'
-[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false
-$OutputEncoding = [Console]::OutputEncoding
-$devices = @(Get-PnpDevice -PresentOnly -ErrorAction SilentlyContinue | Where-Object {
-    $_.InstanceId -match '^(?i:USB|HID)\\' -or
-    $_.Class -match '^(?i:USB|HIDClass|Keyboard)$' -or
-    $_.FriendlyName -match '(?i)A4Tech|KR-3|USB Input Device|keyboard|клавиат'
-} | ForEach-Object {
-    [PSCustomObject]@{
-        instanceId = [string]$_.InstanceId
-        name = [string]$_.FriendlyName
-        status = [string]$_.Status
-        problem = [string]$_.Problem
-    }
-})
-$items = @(Get-WinEvent -FilterHashtable @{LogName='System'; StartTime=(Get-Date).AddMinutes(-5)} -MaxEvents 100 -ErrorAction SilentlyContinue | Where-Object {
-    $_.ProviderName -match '(?i)Kernel-PnP|DriverFrameworks-UserMode|USB|Kernel-USB' -or
-    $_.Message -match '(?i)USB|HID|A4Tech|VID_[0-9A-F]{4}|PID_[0-9A-F]{4}'
-})
-$events = @()
-foreach ($item in $items) {
-    $message = [string]$item.Message
-    if ([string]::IsNullOrWhiteSpace($message)) {
-        $message = [string]$item.ToXml()
-    }
-    $message = $message -replace '\r?\n', ' '
-    if ($message.Length -gt 1200) {
-        $message = $message.Substring(0, 1200)
-    }
-    $level = switch ([int]$item.Level) {
-        1 { 'Критическая' }
-        2 { 'Ошибка' }
-        3 { 'Предупреждение' }
-        default { 'Информация' }
-    }
-    $category = 'Событие USB/PnP'
-    if ($message -match '(?i)descriptor|дескриптор') {
-        $category = 'Ошибка дескриптора'
-    } elseif ($message -match '(?i)reset|resetting|сброс') {
-        $category = 'Сброс USB'
-    } elseif ($message -match '(?i)not started|failed to start|не удалось запустить|не запущено') {
-        $category = 'Сбой запуска устройства'
-    } elseif ($message -match '(?i)disconnect|removed|отключ') {
-        $category = 'Отключение устройства'
-    } elseif ($item.ProviderName -match '(?i)DriverFrameworks') {
-        $category = 'Сбой HID/драйвера'
-    }
-    $matched = [regex]::Match($message, '(?i)(?:USB|HID)\\VID_[0-9A-F]{4}&PID_[0-9A-F]{4}[^\\s,;]*')
-    $events += [PSCustomObject]@{
-        timestamp = $item.TimeCreated.ToString('yyyy-MM-dd HH:mm:ss.fff')
-        level = $level
-        source = [string]$item.ProviderName
-        eventId = [int]$item.Id
-        recordId = [long]$item.RecordId
-        category = $category
-        message = $message
-        instanceId = if ($matched.Success) { $matched.Value } else { $null }
+fn collect_power() -> PowerStatus {
+    PowerStatus {
+        ac_enabled: None,
+        dc_enabled: None,
+        raw: "Общий опрос powercfg отключён. Параметры энергосбережения USB/HID читаются из реестра устройств.".to_string(),
     }
 }
-$result = [PSCustomObject]@{
-    devices = @($devices)
-    events = @($events)
-}
-ConvertTo-Json -InputObject $result -Depth 6 -Compress
-"#;
 
 fn now_string() -> String {
     Local::now().format("%Y-%m-%d %H:%M:%S%.3f").to_string()
 }
 
-fn run_powershell(script: &str) -> Result<String, String> {
+fn run_powershell(script: &str) -> Result<(), String> {
     #[cfg(target_os = "windows")]
     {
-        let output = hidden_command("powershell.exe")
+        let mut child = hidden_command("powershell.exe")
             .args([
                 "-NoLogo",
                 "-NoProfile",
@@ -413,26 +170,34 @@ fn run_powershell(script: &str) -> Result<String, String> {
                 "-Command",
                 script,
             ])
-            .output()
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
             .map_err(|error| format!("Не удалось запустить PowerShell: {error}"))?;
-        if !output.status.success() {
-            let error = String::from_utf8_lossy(&output.stderr).trim().to_string();
-            return Err(if error.is_empty() {
-                format!("PowerShell завершился с кодом {}.", output.status)
-            } else {
-                error
-            });
+        let started = Instant::now();
+        loop {
+            match child.try_wait() {
+                Ok(Some(status)) if status.success() => return Ok(()),
+                Ok(Some(status)) => return Err(format!("PowerShell завершился с кодом {}.", status)),
+                Ok(None) if started.elapsed() < Duration::from_secs(5) => thread::sleep(Duration::from_millis(40)),
+                Ok(None) => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err("PowerShell превысил жёсткий таймаут 5 секунд и был остановлен.".to_string());
+                }
+                Err(error) => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err(format!("Не удалось проверить состояние PowerShell: {error}"));
+                }
+            }
         }
-        let value = String::from_utf8_lossy(&output.stdout).trim().trim_start_matches('\u{feff}').to_string();
-        if value.is_empty() {
-            return Err("Windows не вернула данные диагностики.".to_string());
-        }
-        Ok(value)
     }
     #[cfg(not(target_os = "windows"))]
     {
         let _ = script;
-        Err("Диагностика USB доступна только в Windows.".to_string())
+        Err("Исправление USB доступно только в Windows.".to_string())
     }
 }
 
@@ -465,12 +230,8 @@ fn collect_power() -> Result<PowerStatus, String> {
 
 fn build_diagnosis() -> Result<Diagnosis, String> {
     let devices = collect_devices()?;
-    let events = collect_events().unwrap_or_default();
-    let power = collect_power().unwrap_or(PowerStatus {
-        ac_enabled: None,
-        dc_enabled: None,
-        raw: "Не удалось получить данные powercfg.".to_string(),
-    });
+    let events = collect_events(86400, 120).unwrap_or_else(|error| vec![synthetic_event("Ошибка", "Журнал Windows", error, None)]);
+    let power = collect_power();
     let keyboard_count = devices.iter().filter(|device| device.is_keyboard || device.is_focus).count();
     let problem_devices = devices
         .iter()
@@ -607,119 +368,150 @@ fn synthetic_event(level: &str, category: &str, message: String, instance_id: Op
         level: level.to_string(),
         source: "USB Diagnostics".to_string(),
         event_id: None,
+        record_id: None,
         category: category.to_string(),
         message,
         instance_id,
     }
 }
 
-fn value_string(value: &Value, key: &str) -> String {
-    value.get(key).and_then(Value::as_str).unwrap_or_default().to_string()
-}
-
-fn monitor_loop(app: tauri::AppHandle, running: Arc<AtomicBool>, store: Arc<Mutex<Vec<LogEvent>>>) {
+async fn monitor_loop(
+    app: tauri::AppHandle,
+    running: Arc<AtomicBool>,
+    device_busy: Arc<AtomicBool>,
+    event_busy: Arc<AtomicBool>,
+    store: Arc<Mutex<Vec<LogEvent>>>,
+) {
     let mut previous = HashMap::<String, String>::new();
-    let mut seen_records = HashSet::<String>::new();
+    let mut seen_records = HashSet::<u64>::new();
     let mut initialized = false;
-
     while running.load(Ordering::Relaxed) {
-        let mut next = HashMap::<String, String>::new();
-        if let Ok(output) = run_powershell(MONITOR_SCRIPT) {
-            if let Ok(value) = serde_json::from_str::<Value>(&output) {
-                if let Some(devices) = value.get("devices").and_then(Value::as_array) {
-                    for device in devices {
-                        let id = value_string(device, "instanceId");
-                        if !id.is_empty() {
-                            let name = value_string(device, "name");
-                            let status = value_string(device, "status");
-                            next.insert(id, format!("{name} · {status}"));
-                        }
-                    }
+        tokio::time::sleep(Duration::from_secs(3)).await;
+        if !running.load(Ordering::Relaxed) {
+            break;
+        }
+        let (device_result, event_result) = tokio::join!(
+            run_guarded(device_busy.clone(), Duration::from_secs(2), collect_devices),
+            run_guarded(event_busy.clone(), Duration::from_secs(2), || collect_events(180, 100))
+        );
+        match device_result {
+            Ok(devices) => {
+                let mut next = HashMap::<String, String>::new();
+                for device in devices {
+                    next.insert(device.instance_id, format!("{} · {}", device.name, device.status));
                 }
-                if let Some(events) = value.get("events").and_then(Value::as_array) {
-                    for item in events {
-                        let record_id = item.get("recordId").map(Value::to_string).unwrap_or_default();
-                        if record_id.is_empty() || !seen_records.insert(record_id) {
-                            continue;
-                        }
-                        if let Ok(event) = serde_json::from_value::<LogEvent>(item.clone()) {
+                if initialized {
+                    for (id, description) in &next {
+                        if !previous.contains_key(id) {
+                            let event = synthetic_event("Информация", "Подключение", format!("Обнаружено устройство: {description}"), Some(id.clone()));
                             append_event(&store, event.clone());
                             let _ = app.emit("usb-event", event);
                         }
                     }
-                }
-            }
-        }
-
-        if initialized {
-            for (id, description) in &next {
-                if !previous.contains_key(id) {
-                    let event = synthetic_event("Информация", "Подключение", format!("Обнаружено устройство: {description}"), Some(id.clone()));
-                    append_event(&store, event.clone());
-                    let _ = app.emit("usb-event", event);
-                }
-            }
-            for (id, description) in &previous {
-                if !next.contains_key(id) {
-                    let event = synthetic_event("Предупреждение", "Отключение", format!("Устройство исчезло из текущего списка PnP: {description}"), Some(id.clone()));
-                    append_event(&store, event.clone());
-                    let _ = app.emit("usb-event", event);
-                }
-            }
-            for (id, description) in &next {
-                if let Some(old) = previous.get(id) {
-                    if old != description && description.contains("Error") {
-                        let event = synthetic_event("Ошибка", "Изменение статуса", format!("Изменился статус устройства: {description}"), Some(id.clone()));
-                        append_event(&store, event.clone());
-                        let _ = app.emit("usb-event", event);
+                    for (id, description) in &previous {
+                        if !next.contains_key(id) {
+                            let event = synthetic_event("Предупреждение", "Отключение", format!("Устройство исчезло из текущего списка PnP: {description}"), Some(id.clone()));
+                            append_event(&store, event.clone());
+                            let _ = app.emit("usb-event", event);
+                        }
                     }
+                    for (id, description) in &next {
+                        if let Some(old) = previous.get(id) {
+                            if old != description && description.to_lowercase().contains("ошибка") {
+                                let event = synthetic_event("Ошибка", "Изменение статуса", format!("Изменился статус устройства: {description}"), Some(id.clone()));
+                                append_event(&store, event.clone());
+                                let _ = app.emit("usb-event", event);
+                            }
+                        }
+                    }
+                } else {
+                    let event = synthetic_event("Информация", "Мониторинг", "Нативный мониторинг USB/HID запущен.".to_string(), None);
+                    append_event(&store, event.clone());
+                    let _ = app.emit("usb-event", event);
+                    initialized = true;
+                }
+                previous = next;
+            }
+            Err(error) if !error.starts_with("Предыдущая операция") => {
+                let event = synthetic_event("Ошибка", "Мониторинг устройств", error, None);
+                append_event(&store, event.clone());
+                let _ = app.emit("usb-event", event);
+            }
+            Err(_) => {}
+        }
+        match event_result {
+            Ok(items) => {
+                for event in items {
+                    if let Some(record_id) = event.record_id {
+                        if !seen_records.insert(record_id) {
+                            continue;
+                        }
+                    }
+                    append_event(&store, event.clone());
+                    let _ = app.emit("usb-event", event);
                 }
             }
-        } else {
-            let event = synthetic_event("Информация", "Мониторинг", "Мониторинг USB/PnP запущен.".to_string(), None);
-            append_event(&store, event.clone());
-            let _ = app.emit("usb-event", event);
-            initialized = true;
+            Err(error) if !error.starts_with("Предыдущая операция") => {
+                let event = synthetic_event("Ошибка", "Журнал Windows", error, None);
+                append_event(&store, event.clone());
+                let _ = app.emit("usb-event", event);
+            }
+            Err(_) => {}
         }
-
-        previous = next;
-        thread::sleep(Duration::from_millis(1400));
     }
-
     let event = synthetic_event("Информация", "Мониторинг", "Мониторинг остановлен.".to_string(), None);
     append_event(&store, event.clone());
     let _ = app.emit("usb-event", event);
 }
 
 #[tauri::command]
-fn scan_devices() -> Result<Vec<Device>, String> {
-    collect_devices()
+async fn scan_devices(state: State<'_, MonitorState>) -> Result<Vec<Device>, String> {
+    run_guarded(state.device_busy.clone(), Duration::from_secs(2), collect_devices).await
 }
 
 #[tauri::command]
-fn run_diagnostics() -> Result<Diagnosis, String> {
-    build_diagnosis()
+async fn run_diagnostics(state: State<'_, MonitorState>) -> Result<Diagnosis, String> {
+    let device_busy = state.device_busy.clone();
+    let event_busy = state.event_busy.clone();
+    if device_busy.compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst).is_err() {
+        return Err("Сканирование устройств уже выполняется.".to_string());
+    }
+    if event_busy.compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst).is_err() {
+        device_busy.store(false, Ordering::SeqCst);
+        return Err("Чтение журнала Windows уже выполняется.".to_string());
+    }
+    run_blocking(Duration::from_secs(5), move || {
+        let _device_reset = BusyReset(device_busy);
+        let _event_reset = BusyReset(event_busy);
+        build_diagnosis()
+    }).await
 }
 
 #[tauri::command]
-fn start_monitor(app: tauri::AppHandle, state: State<'_, MonitorState>) -> Result<(), String> {
+async fn start_monitor(app: tauri::AppHandle, state: State<'_, MonitorState>) -> Result<(), String> {
     if state.running.swap(true, Ordering::SeqCst) {
         return Ok(());
     }
     let running = state.running.clone();
+    let device_busy = state.device_busy.clone();
+    let event_busy = state.event_busy.clone();
     let events = state.events.clone();
-    thread::spawn(move || monitor_loop(app, running, events));
+    tokio::spawn(monitor_loop(app, running, device_busy, event_busy, events));
     Ok(())
 }
 
 #[tauri::command]
-fn stop_monitor(state: State<'_, MonitorState>) {
+async fn stop_monitor(state: State<'_, MonitorState>) -> Result<(), String> {
     state.running.store(false, Ordering::SeqCst);
+    Ok(())
 }
 
 #[tauri::command]
-fn recent_events(state: State<'_, MonitorState>) -> Vec<LogEvent> {
-    state.events.lock().map(|events| events.clone()).unwrap_or_default()
+async fn recent_events(state: State<'_, MonitorState>) -> Result<Vec<LogEvent>, String> {
+    let events = state.events.clone();
+    run_blocking(Duration::from_secs(2), move || {
+        Ok(events.lock().map(|items| items.clone()).unwrap_or_default())
+    }).await
 }
 
 fn ps_quote(value: &str) -> String {
@@ -731,8 +523,7 @@ fn encode_powershell(script: &str) -> String {
     base64::engine::general_purpose::STANDARD.encode(bytes)
 }
 
-#[tauri::command]
-fn apply_quick_fixes(instance_id: String) -> Result<String, String> {
+fn apply_quick_fixes_blocking(instance_id: String) -> Result<String, String> {
     let devices = collect_devices()?;
     let by_id = devices.iter().map(|device| (device.instance_id.as_str(), device)).collect::<HashMap<_, _>>();
     let target = by_id.get(instance_id.as_str()).ok_or_else(|| "Выбранное устройство больше не найдено. Выполните сканирование.".to_string())?;
@@ -837,7 +628,11 @@ $powerChanged=$false
 $targetDisableAttempted=$false
 $hubDisableAttempted=$false
 function Invoke-HiddenExe([string]$FilePath,[string[]]$Arguments) {{
-    $process=Start-Process -FilePath $FilePath -ArgumentList $Arguments -WindowStyle Hidden -Wait -PassThru
+    $process=Start-Process -FilePath $FilePath -ArgumentList $Arguments -WindowStyle Hidden -PassThru
+    if (!$process.WaitForExit(1200)) {{
+        Stop-Process -Id $process.Id -Force -ErrorAction SilentlyContinue
+        throw ($FilePath + ' превысил таймаут 1200 мс')
+    }}
     if ($process.ExitCode -ne 0) {{
         throw ($FilePath + ' завершился с кодом ' + $process.ExitCode)
     }}
@@ -896,14 +691,14 @@ try {{
     }} catch {{
         $log.Add('Не удалось выполнить Disable-PnpDevice: '+$_.Exception.Message)
     }}
-    Start-Sleep -Milliseconds 850
+    Start-Sleep -Milliseconds 300
     try {{
         Enable-PnpDevice -InstanceId $target -Confirm:$false -ErrorAction Stop
         $log.Add('Клавиатура повторно включена.')
     }} catch {{
         $log.Add('Повторное включение клавиатуры завершилось ошибкой: '+$_.Exception.Message)
     }}
-    Start-Sleep -Seconds 2
+    Start-Sleep -Milliseconds 450
     $ready=Test-KeyboardReady
     if(!$ready) {{
         $log.Add('Клавиатура не восстановила статус OK. Выполняется скрытый PnP-перезапуск.')
@@ -912,7 +707,7 @@ try {{
         }} catch {{
             $log.Add('PnP-перезапуск клавиатуры: '+$_.Exception.Message)
         }}
-        Start-Sleep -Seconds 2
+        Start-Sleep -Milliseconds 450
         $ready=Test-KeyboardReady
     }}
     if(!$ready -and $hub) {{
@@ -945,7 +740,7 @@ try {{
                 $hubDisableAttempted=$true
                 try {{
                     Disable-PnpDevice -InstanceId $hub -Confirm:$false -ErrorAction Stop
-                    Start-Sleep -Milliseconds 900
+                    Start-Sleep -Milliseconds 300
                 }} finally {{
                     try {{
                         Enable-PnpDevice -InstanceId $hub -Confirm:$false -ErrorAction Stop
@@ -954,9 +749,9 @@ try {{
                         try {{ Invoke-HiddenExe 'pnputil.exe' @('/restart-device',$hub) }} catch {{ $log.Add($_.Exception.Message) }}
                     }}
                 }}
-                Start-Sleep -Seconds 2
+                Start-Sleep -Milliseconds 450
                 try {{ Enable-PnpDevice -InstanceId $target -Confirm:$false -ErrorAction Stop }} catch {{}}
-                Start-Sleep -Seconds 2
+                Start-Sleep -Milliseconds 450
                 $ready=Test-KeyboardReady
             }} else {{
                 $log.Add('Перезапуск USB-хаба пропущен: на нём обнаружено несколько устройств или дочернее устройство не совпало с веткой клавиатуры.')
@@ -1004,20 +799,14 @@ try {{
 
     let encoded_script = encode_powershell(&script);
     let launcher = format!(
-        "$ErrorActionPreference='Stop'; $p=Start-Process -FilePath 'powershell.exe' -Verb RunAs -WindowStyle Hidden -Wait -PassThru -ArgumentList '-NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand {encoded_script}'; exit $p.ExitCode"
+        "$ErrorActionPreference='Stop'; $p=Start-Process -FilePath 'powershell.exe' -Verb RunAs -WindowStyle Hidden -PassThru -ArgumentList '-NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand {encoded_script}'; if (!$p.WaitForExit(4300)) {{ Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue; exit 124 }}; exit $p.ExitCode"
     );
-    let output = hidden_command("powershell.exe")
-        .args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", &launcher])
-        .output()
-        .map_err(|error| format!("Не удалось запросить права администратора: {error}"))?;
-
-    if !output.status.success() {
+    if let Err(error) = run_powershell(&launcher) {
         let _ = std::fs::remove_file(&output_path);
-        let error = String::from_utf8_lossy(&output.stderr).trim().to_string();
-        return Err(if error.is_empty() {
-            "Операция отменена или запрос UAC отклонён. Устройства не должны оставаться отключёнными.".to_string()
+        return Err(if error.contains("124") {
+            "Восстановление превысило лимит 5 секунд и было остановлено. Проверьте состояние клавиатуры вручную.".to_string()
         } else {
-            error
+            format!("Не удалось завершить восстановление: {error}")
         });
     }
 
@@ -1025,6 +814,24 @@ try {{
         .map_err(|error| format!("Не удалось прочитать результат исправления: {error}"))?;
     let _ = std::fs::remove_file(&output_path);
     Ok(result)
+}
+
+#[tauri::command]
+async fn apply_quick_fixes(instance_id: String, state: State<'_, MonitorState>) -> Result<String, String> {
+    let repair_busy = state.repair_busy.clone();
+    let device_busy = state.device_busy.clone();
+    if repair_busy.compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst).is_err() {
+        return Err("Восстановление клавиатуры уже выполняется.".to_string());
+    }
+    if device_busy.compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst).is_err() {
+        repair_busy.store(false, Ordering::SeqCst);
+        return Err("Сканирование устройств уже выполняется.".to_string());
+    }
+    run_blocking(Duration::from_secs(6), move || {
+        let _repair_reset = BusyReset(repair_busy);
+        let _device_reset = BusyReset(device_busy);
+        apply_quick_fixes_blocking(instance_id)
+    }).await
 }
 
 fn build_report(diagnosis: &Diagnosis, history: &[LogEvent]) -> String {
@@ -1083,24 +890,41 @@ fn build_report(diagnosis: &Diagnosis, history: &[LogEvent]) -> String {
 }
 
 #[tauri::command]
-fn export_report(state: State<'_, MonitorState>) -> Result<ReportResult, String> {
-    let diagnosis = build_diagnosis()?;
-    let history = state.events.lock().map(|events| events.clone()).unwrap_or_default();
-    let content = build_report(&diagnosis, &history);
-    let executable = std::env::current_exe().map_err(|error| error.to_string())?;
-    let directory = executable.parent().ok_or_else(|| "Не удалось определить папку приложения.".to_string())?;
-    let path = directory.join("USB-Diagnostics-Report.txt");
-    std::fs::write(&path, content.as_bytes()).map_err(|error| format!("Не удалось сохранить отчёт рядом с программой: {error}"))?;
-    Ok(ReportResult {
-        path: path.to_string_lossy().to_string(),
-        content,
-    })
+async fn export_report(state: State<'_, MonitorState>) -> Result<ReportResult, String> {
+    let device_busy = state.device_busy.clone();
+    let event_busy = state.event_busy.clone();
+    let history_store = state.events.clone();
+    if device_busy.compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst).is_err() {
+        return Err("Сканирование устройств уже выполняется.".to_string());
+    }
+    if event_busy.compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst).is_err() {
+        device_busy.store(false, Ordering::SeqCst);
+        return Err("Чтение журнала Windows уже выполняется.".to_string());
+    }
+    run_blocking(Duration::from_secs(7), move || {
+        let _device_reset = BusyReset(device_busy);
+        let _event_reset = BusyReset(event_busy);
+        let diagnosis = build_diagnosis()?;
+        let history = history_store.lock().map(|items| items.clone()).unwrap_or_default();
+        let content = build_report(&diagnosis, &history);
+        let executable = std::env::current_exe().map_err(|error| error.to_string())?;
+        let directory = executable.parent().ok_or_else(|| "Не удалось определить папку приложения.".to_string())?;
+        let path = directory.join("USB-Diagnostics-Report.txt");
+        std::fs::write(&path, content.as_bytes()).map_err(|error| format!("Не удалось сохранить отчёт рядом с программой: {error}"))?;
+        Ok(ReportResult {
+            path: path.to_string_lossy().to_string(),
+            content,
+        })
+    }).await
 }
 
 fn main() {
     tauri::Builder::default()
         .manage(MonitorState {
             running: Arc::new(AtomicBool::new(false)),
+            device_busy: Arc::new(AtomicBool::new(false)),
+            event_busy: Arc::new(AtomicBool::new(false)),
+            repair_busy: Arc::new(AtomicBool::new(false)),
             events: Arc::new(Mutex::new(Vec::new())),
         })
         .invoke_handler(tauri::generate_handler![
