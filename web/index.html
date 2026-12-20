@@ -286,7 +286,7 @@ function renderVerdict() {
   content.innerHTML = '<div class="verdict-top"><div><div class="verdict-name">' + escapeHtml(verdict.title) + '</div><div class="verdict-id">' + escapeHtml(device.instanceId) + '</div></div></div>' +
     '<div class="verdict-body ' + kind + '"><span class="verdict-mark"></span><div class="verdict-text">' + escapeHtml(verdict.text) + '</div></div>' +
     '<div class="verdict-hint">' + escapeHtml(verdict.hint) + '</div><div class="verdict-meta">' + chips.map(function(item) { return '<span class="meta-chip">' + escapeHtml(item) + '</span>'; }).join("") + '</div>' +
-    '<div class="key-test"><div class="key-test-main"><div class="key-test-title">Тест ввода: нажмите любую клавишу на физической клавиатуре</div><div class="key-test-note">Событие проверяется, пока это окно активно. Код клавиши определяется через KeyboardEvent.code.</div><div class="key-test-result ' + inputResultClass + '" id="key-test-result">' + escapeHtml(inputTestStatus) + '</div></div><button class="btn" id="input-test-button" ' + (inputTestState === "testing" ? "disabled" : "") + '>' + inputButtonText + '</button></div>';
+    '<div class="key-test"><div class="key-test-main"><div class="key-test-title">Тест ввода: нажмите любую клавишу на физической клавиатуре</div><div class="key-test-note">Событие проверяется, пока это окно активно. Физический код клавиши (KeyboardEvent.code) и код VK.</div><div class="key-test-result ' + inputResultClass + '" id="key-test-result">' + escapeHtml(inputTestStatus) + '</div></div><button class="btn" id="input-test-button" ' + (inputTestState === "testing" ? "disabled" : "") + '>' + inputButtonText + '</button></div>';
 }
 function renderLog() {
   const list = byId("log-list");
@@ -446,8 +446,8 @@ byId("verdict-content").addEventListener("click", function(event) {
   }, 8000);
 });
 document.addEventListener("keydown", function(event) {
-  if (inputTestState !== "testing" || event.repeat) return;
-  clearTimeout(inputTestTimer);
+  if ((inputTestState !== "testing" && inputTestState !== "received") || event.repeat) return;
+  if (inputTestState === "testing") clearTimeout(inputTestTimer);
   inputTestState = "received";
   const keyName = event.key === " " ? "Пробел" : event.key;
   inputTestStatus = "Сигнал получен: " + (event.code || "код не определён") + " · VK " + (event.keyCode || event.which || "—") + " · " + keyName;
