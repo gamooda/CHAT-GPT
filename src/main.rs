@@ -12,7 +12,22 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
+#[cfg(target_os = "windows")]
 mod native;
+
+#[cfg(not(target_os = "windows"))]
+mod native {
+    use super::{Device, LogEvent};
+
+    pub(super) fn collect_devices() -> Result<Vec<Device>, String> {
+        Err("Диагностика USB доступна только в Windows.".to_string())
+    }
+
+    pub(super) fn collect_events(_: u64, _: usize) -> Result<Vec<LogEvent>, String> {
+        Err("Журнал событий доступен только в Windows.".to_string())
+    }
+}
+
 use tauri::{Emitter, State};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
