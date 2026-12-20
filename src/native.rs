@@ -112,7 +112,8 @@ fn power_saving(instance_id: &str) -> Option<bool> {
     let key = RegKey::predef(HKEY_LOCAL_MACHINE).open_subkey(path).ok()?;
     let selective = key.get_value::<u32, _>("SelectiveSuspendEnabled").ok();
     let enhanced = key.get_value::<u32, _>("EnhancedPowerManagementEnabled").ok();
-    let values = [selective, enhanced].into_iter().flatten().collect::<Vec<_>>();
+    let idle_irp = key.get_value::<u32, _>("AllowIdleIrpInD3").ok();
+    let values = [selective, enhanced, idle_irp].into_iter().flatten().collect::<Vec<_>>();
     if values.is_empty() { None } else { Some(values.iter().any(|value| *value != 0)) }
 }
 
