@@ -50,6 +50,12 @@ jobs:
             throw "ZIP-архив не создан"
           }
 
+      - name: Привязка тега к собранному коммиту
+        shell: pwsh
+        run: |
+          git tag --force v0.1.4 $env:GITHUB_SHA
+          git push --force origin refs/tags/v0.1.4
+
       - name: Публикация GitHub Release
         uses: softprops/action-gh-release@v2
         with:
