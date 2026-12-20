@@ -72,7 +72,15 @@ button:disabled{opacity:.42;cursor:wait}
 .verdict-text{font-size:11px;line-height:1.55;color:#c4cad5;overflow-wrap:anywhere}
 .verdict-hint{font-size:10px;line-height:1.5;color:#8c96a6;margin:9px 1px 0}
 .verdict-meta{display:flex;gap:7px;flex-wrap:wrap;margin-top:9px}
-.meta-chip{font-size:9px;color:#9da7b7;border:1px solid #363e4b;border-radius:6px;padding:4px 6px;background:#1a1e27}
+ .meta-chip{font-size:9px;color:#9da7b7;border:1px solid #363e4b;border-radius:6px;padding:4px 6px;background:#1a1e27}
+.key-test{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:12px;padding:10px 11px;border:1px solid #3a4050;border-radius:9px;background:#171b24}
+.key-test-main{flex:1;min-width:190px}
+.key-test-title{font-size:10px;font-weight:700;color:#e3e6ee}
+.key-test-note{font-size:9px;line-height:1.45;color:#9ba5b5;margin-top:4px}
+.key-test-result{font-size:10px;line-height:1.45;color:#c3cad6;margin-top:6px;overflow-wrap:anywhere}
+.key-test-result.good{color:#7cdeae}
+.key-test-result.bad{color:#ff9da7}
+.key-test .btn{height:31px;padding:0 10px;font-size:10px}
 .log-panel{display:flex;flex-direction:column}
 .log-head-actions{display:flex;align-items:center;gap:7px}
 .log-status{font-size:9px;color:#8b95a5}
@@ -100,7 +108,7 @@ button:disabled{opacity:.42;cursor:wait}
 <header class="topbar">
   <div class="brand">
     <div class="logo"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="3"></rect><path d="M7 9v2m4-2v2m4-2v2m4-2v2M7 15h10"></path></svg></div>
-    <div><div class="brand-title">USB Диагностика</div><div class="brand-sub">Windows · HID / USB / A4Tech KR-3 · 0.1.5</div></div>
+    <div><div class="brand-title">USB Диагностика</div><div class="brand-sub">Windows · HID / USB / A4Tech KR-3 · 0.1.6</div></div>
   </div>
   <div class="top-actions">
     <span class="pill" id="monitor-pill"><i></i><span id="monitor-label">Ожидание запуска</span></span>
@@ -144,6 +152,9 @@ let selectedId = "";
 let events = [];
 let monitorActive = false;
 let toastTimer = null;
+let inputTestState = "idle";
+let inputTestStatus = "Тест не запускался.";
+let inputTestTimer = null;
 
 function escapeHtml(value) {
   return String(value == null ? "" : value).replace(/[&<>"']/g, function(char) {
@@ -241,7 +252,8 @@ function makeVerdict(device) {
   if (device.status === "Отключено" || !device.present) return {kind:"warn",title:"Устройство отключено или отсутствует",text:"Устройство сейчас не присутствует в активном дереве PnP. Возможен физический обрыв контакта или отключение в диспетчере устройств.",hint:"Подключите клавиатуру напрямую к другому USB-разъёму."};
   if (descriptor) return {kind:"error",title:"Windows зарегистрировала ошибку USB-дескриптора",text:"Такое событие означает, что Windows не смогла корректно прочитать идентификационные данные устройства при USB-перечислении.",hint:"Проверьте порт, кабель и хаб. Если проблема повторяется на разных портах, возможна неисправность клавиатуры."};
   if (eventError) return {kind:"warn",title:"В журнале Windows есть ошибка для этой клавиатуры",text:eventError.message,hint:"Событие найдено в системном журнале. Его время отображается в живом логе."};
-  if (device.powerSaving === true) return {kind:"warn",title:"Для устройства включены параметры энергосбережения",text:"Windows разрешает энергосберегающие режимы для выбранной ветки. Это возможный фактор отключений, но пока не доказанная причина.",hint:"Кнопка исправления отключит поддерживаемые параметры и перезапустит только выбранную клавиатуру."};
+  if (inputTestState === "missing" && device.problemCode === 0 && device.status === "OK") return {kind:"warn",title:"PnP сообщает OK, но окно не получило нажатия клавиш",text:"Это не доказывает блокировку конкретного драйвера. Возможны сбой цепочки kbdhid/kbdclass, повреждение линии данных USB или неисправность контроллера клавиатуры. Одно программное сканирование не позволяет надёжно выбрать одну причину.",hint:"Перезагрузите Windows для повторной инициализации kbdhid/kbdclass, затем проверьте клавиатуру в другом USB-порту и на другом компьютере."};
+  if (device.powerSaving === true) return {kind:"warn",title:"Для устройства включены параметры энергосбережения",text:"Windows разрешает энергосберегающие режимы для выбранной ветки. Это возможный фактор отключений, но пока не доказанная причина.",hint:"Кнопка исправления отключит параметры энергосбережения на HID, основном USB-устройстве и родительских USB-хабах."};
   return {kind:"good",title:"Windows сейчас определяет устройство нормально",text:"Активных кодов ошибок для выбранной клавиатуры не найдено. Это не исключает кратковременный обрыв, если он уже исчез из дерева PnP.",hint:"Оставьте мониторинг включённым. При следующем отключении событие появится ниже."};
 }
 function renderVerdict() {
@@ -269,9 +281,12 @@ function renderVerdict() {
     device.class || ""
   ].filter(Boolean);
   const kind = verdict.kind === "error" ? "error" : verdict.kind === "warn" ? "warn" : "good";
+  const inputResultClass = inputTestState === "received" ? "good" : inputTestState === "missing" ? "bad" : "";
+  const inputButtonText = inputTestState === "testing" ? "Тест выполняется..." : "Начать тест ввода";
   content.innerHTML = '<div class="verdict-top"><div><div class="verdict-name">' + escapeHtml(verdict.title) + '</div><div class="verdict-id">' + escapeHtml(device.instanceId) + '</div></div></div>' +
     '<div class="verdict-body ' + kind + '"><span class="verdict-mark"></span><div class="verdict-text">' + escapeHtml(verdict.text) + '</div></div>' +
-    '<div class="verdict-hint">' + escapeHtml(verdict.hint) + '</div><div class="verdict-meta">' + chips.map(function(item) { return '<span class="meta-chip">' + escapeHtml(item) + '</span>'; }).join("") + '</div>';
+    '<div class="verdict-hint">' + escapeHtml(verdict.hint) + '</div><div class="verdict-meta">' + chips.map(function(item) { return '<span class="meta-chip">' + escapeHtml(item) + '</span>'; }).join("") + '</div>' +
+    '<div class="key-test"><div class="key-test-main"><div class="key-test-title">Тест ввода: нажмите любую клавишу на физической клавиатуре</div><div class="key-test-note">Событие проверяется, пока это окно активно. Код клавиши определяется через KeyboardEvent.code.</div><div class="key-test-result ' + inputResultClass + '" id="key-test-result">' + escapeHtml(inputTestStatus) + '</div></div><button class="btn" id="input-test-button" ' + (inputTestState === "testing" ? "disabled" : "") + '>' + inputButtonText + '</button></div>';
 }
 function renderLog() {
   const list = byId("log-list");
@@ -361,7 +376,7 @@ async function fixKeyboard() {
     toast("Выберите обнаруженную клавиатуру слева.");
     return;
   }
-  const accepted = confirm("Будет отключено энергосбережение выбранной клавиатуры, выполнен её программный перезапуск и, только при необходимости и наличии безопасного изолированного хаба, перезапуск этого хаба. Контроллеры USB и другие устройства не отключаются. Продолжить?");
+  const accepted = confirm("Будут отключены параметры энергосбережения выбранного HID-устройства и всех его родителей до USB-хаба. Затем будет перезапущено основное USB-устройство клавиатуры целиком и выполнено повторное сканирование оборудования. USB-контроллеры не перезапускаются. Продолжить?");
   if (!accepted) return;
   const button = byId("fix-button");
   button.disabled = true;
@@ -369,7 +384,9 @@ async function fixKeyboard() {
   try {
     const result = await invoke("apply_quick_fixes", {instanceId:device.instanceId});
     addEvent({timestamp:new Date().toISOString(),level:"Информация",source:"USB Diagnostics",category:"Восстановление",message:result});
-    toast("Цепочка восстановления завершена. Проверяю устройство.");
+    inputTestState = "ready";
+    inputTestStatus = "Перезапуск завершён. Запустите тест и нажмите клавишу на физической клавиатуре.";
+    toast("USB-устройство перезапущено. Проверьте физический ввод.");
     await scanDevices();
     await loadDiagnosis();
   } catch (error) {
@@ -413,6 +430,30 @@ byId("scan-button").addEventListener("click", scanDevices);
 byId("fix-button").addEventListener("click", fixKeyboard);
 byId("report-button").addEventListener("click", saveAndCopyReport);
 byId("device-search").addEventListener("input", renderDevices);
+byId("verdict-content").addEventListener("click", function(event) {
+  const button = event.target.closest("#input-test-button");
+  if (!button || inputTestState === "testing") return;
+  inputTestState = "testing";
+  inputTestStatus = "Ожидание сигнала от физической клавиатуры в течение 8 секунд...";
+  renderVerdict();
+  clearTimeout(inputTestTimer);
+  inputTestTimer = setTimeout(function() {
+    if (inputTestState !== "testing") return;
+    inputTestState = "missing";
+    inputTestStatus = "За 8 секунд окно не получило ни одного события клавиатуры. Проверьте перезагрузку Windows, другой USB-порт и клавиатуру на другом компьютере.";
+    renderVerdict();
+    addEvent({timestamp:new Date().toISOString(),level:"Предупреждение",source:"USB Diagnostics",category:"Тест физического ввода",message:"Окно не получило событие keydown за 8 секунд при запущенном тесте. PnP OK не подтверждает работоспособность передачи нажатий. Возможны kbdhid/kbdclass или линия данных/контроллер клавиатуры."});
+  }, 8000);
+});
+document.addEventListener("keydown", function(event) {
+  if (inputTestState !== "testing" || event.repeat) return;
+  clearTimeout(inputTestTimer);
+  inputTestState = "received";
+  const keyName = event.key === " " ? "Пробел" : event.key;
+  inputTestStatus = "Сигнал получен: " + (event.code || "код не определён") + " · VK " + (event.keyCode || event.which || "—") + " · " + keyName;
+  renderVerdict();
+  addEvent({timestamp:new Date().toISOString(),level:"Информация",source:"USB Diagnostics",category:"Тест физического ввода",message:inputTestStatus});
+});
 byId("device-list").addEventListener("click", function(event) {
   const node = event.target.closest(".device-item");
   if (!node) return;
