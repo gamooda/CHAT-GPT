@@ -776,12 +776,28 @@ fn apply_quick_fixes(instance_id: String) -> Result<String, String> {
                 && parent_device.class.eq_ignore_ascii_case("USB")
                 && !parent_device.name.to_lowercase().contains("controller");
             if external_hub {
-                let children = devices
+                let descendants = devices
                     .iter()
-                    .filter(|device| device.present && device.parent_instance_id.as_deref() == Some(parent_device.instance_id.as_str()))
+                    .filter(|device| {
+                        if !device.present {
+                            return false;
+                        }
+                        let mut parent = device.parent_instance_id.clone();
+                        for _ in 0..10 {
+                            let Some(parent_id) = parent else {
+                                break;
+                            };
+                            if parent_id == parent_device.instance_id {
+                                return true;
+                            }
+                            parent = by_id.get(parent_id.as_str()).and_then(|item| item.parent_instance_id.clone());
+                        }
+                        false
+                    })
                     .collect::<Vec<_>>();
-                let isolated_child = children.len() == 1
-                    && branch_ids.iter().any(|id| id == &children[0].instance_id);
+                let isolated_child = !descendants.is_empty()
+                    && descendants.iter().all(|device| branch_ids.iter().any(|id| id == &device.instance_id))
+                    && descendants.iter().any(|device| device.instance_id == target.instance_id);
                 if isolated_child {
                     safe_hub = Some(parent_device.instance_id.clone());
                 }
@@ -905,14 +921,25 @@ try {{
         $hubNameSafe=($null -ne $hubDevice -and $hubDevice.Class -eq 'USB' -and $hubDevice.FriendlyName -match '(?i)hub|концентратор' -and $hubDevice.FriendlyName -notmatch '(?i)controller|xHCI|EHCI|OHCI')
         if($safeHubId -and $hubNameSafe) {{
             $presentDevices=@(Get-PnpDevice -PresentOnly -ErrorAction SilentlyContinue)
-            $children=@()
+            $descendants=@()
             foreach($candidate in $presentDevices) {{
-                $parent=(Get-PnpDeviceProperty -InstanceId $candidate.InstanceId -KeyName 'DEVPKEY_Device_Parent' -ErrorAction SilentlyContinue).Data
-                if([string]$parent -eq $hub) {{
-                    $children += $candidate
+                $walkId=[string]$candidate.InstanceId
+                for($depth=0;$depth -lt 10;$depth++) {{
+                    $parent=(Get-PnpDeviceProperty -InstanceId $walkId -KeyName 'DEVPKEY_Device_Parent' -ErrorAction SilentlyContinue).Data
+                    if([string]$parent -eq $hub) {{
+                        $descendants += $candidate
+                        break
+                    }}
+                    if([string]::IsNullOrWhiteSpace([string]$parent)) {{ break }}
+                    $walkId=[string]$parent
                 }}
             }}
-            $isolated=($children.Count -eq 1 -and $branchIds -contains [string]$children[0].InstanceId)
+            $unsafeDescendants=@($descendants | Where-Object {{
+                ($branchIds -notcontains [string]$_.InstanceId) -or
+                $_.Class -match '^(?i:DiskDrive|SCSIAdapter|Display|Media|AudioEndpoint|Net)$' -or
+                $_.FriendlyName -match '(?i)audio|sound|display|video|disk|volume|storage|контроллер|диск|звук|видео'
+            }})
+            $isolated=($descendants.Count -gt 0 -and $unsafeDescendants.Count -eq 0 -and $branchIds -contains $target)
             if($isolated) {{
                 $log.Add('Клавиатура не отвечает. Выполняется мягкий перезапуск изолированного родительского USB-хаба.')
                 $hubDisableAttempted=$true
