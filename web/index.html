@@ -154,6 +154,7 @@ let monitorActive = false;
 let toastTimer = null;
 let inputTestState = "idle";
 let inputTestStatus = "Тест не запускался.";
+let inputTestDeviceId = "";
 let inputTestTimer = null;
 
 function escapeHtml(value) {
@@ -252,7 +253,7 @@ function makeVerdict(device) {
   if (device.status === "Отключено" || !device.present) return {kind:"warn",title:"Устройство отключено или отсутствует",text:"Устройство сейчас не присутствует в активном дереве PnP. Возможен физический обрыв контакта или отключение в диспетчере устройств.",hint:"Подключите клавиатуру напрямую к другому USB-разъёму."};
   if (descriptor) return {kind:"error",title:"Windows зарегистрировала ошибку USB-дескриптора",text:"Такое событие означает, что Windows не смогла корректно прочитать идентификационные данные устройства при USB-перечислении.",hint:"Проверьте порт, кабель и хаб. Если проблема повторяется на разных портах, возможна неисправность клавиатуры."};
   if (eventError) return {kind:"warn",title:"В журнале Windows есть ошибка для этой клавиатуры",text:eventError.message,hint:"Событие найдено в системном журнале. Его время отображается в живом логе."};
-  if (inputTestState === "missing" && device.problemCode === 0 && device.status === "OK") return {kind:"warn",title:"PnP сообщает OK, но окно не получило нажатия клавиш",text:"Это не доказывает блокировку конкретного драйвера. Возможны сбой цепочки kbdhid/kbdclass, повреждение линии данных USB или неисправность контроллера клавиатуры. Одно программное сканирование не позволяет надёжно выбрать одну причину.",hint:"Перезагрузите Windows для повторной инициализации kbdhid/kbdclass, затем проверьте клавиатуру в другом USB-порту и на другом компьютере."};
+  if (inputTestState === "missing" && selectedId === inputTestDeviceId && device.problemCode === 0 && device.status === "OK") return {kind:"warn",title:"PnP сообщает OK, но окно не получило нажатия клавиш",text:"Это не доказывает блокировку конкретного драйвера. Возможны сбой цепочки kbdhid/kbdclass, повреждение линии данных USB или неисправность контроллера клавиатуры. Одно программное сканирование не позволяет надёжно выбрать одну причину.",hint:"Перезагрузите Windows для повторной инициализации kbdhid/kbdclass, затем проверьте клавиатуру в другом USB-порту и на другом компьютере."};
   if (device.powerSaving === true) return {kind:"warn",title:"Для устройства включены параметры энергосбережения",text:"Windows разрешает энергосберегающие режимы для выбранной ветки. Это возможный фактор отключений, но пока не доказанная причина.",hint:"Кнопка исправления отключит параметры энергосбережения на HID, основном USB-устройстве и родительских USB-хабах."};
   return {kind:"good",title:"Windows сейчас определяет устройство нормально",text:"Активных кодов ошибок для выбранной клавиатуры не найдено. Это не исключает кратковременный обрыв, если он уже исчез из дерева PnP.",hint:"Оставьте мониторинг включённым. При следующем отключении событие появится ниже."};
 }
@@ -434,6 +435,7 @@ byId("verdict-content").addEventListener("click", function(event) {
   const button = event.target.closest("#input-test-button");
   if (!button || inputTestState === "testing") return;
   inputTestState = "testing";
+  inputTestDeviceId = selectedId;
   inputTestStatus = "Ожидание сигнала от физической клавиатуры в течение 8 секунд...";
   renderVerdict();
   clearTimeout(inputTestTimer);
@@ -457,6 +459,11 @@ document.addEventListener("keydown", function(event) {
 byId("device-list").addEventListener("click", function(event) {
   const node = event.target.closest(".device-item");
   if (!node) return;
+  if (selectedId !== node.dataset.id) {
+    clearTimeout(inputTestTimer);
+    inputTestState = "idle";
+    inputTestStatus = "Тест не запускался для выбранного устройства.";
+  }
   selectedId = node.dataset.id;
   renderDevices();
   renderVerdict();
