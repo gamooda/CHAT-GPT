@@ -118,7 +118,7 @@ fn power_saving(instance_id: &str) -> Option<bool> {
 }
 
 unsafe fn enumerate_class(guid: &GUID, output: &mut HashMap<String, Device>) -> Result<(), String> {
-    let set = SetupDiGetClassDevsW(guid, std::ptr::null(), std::ptr::null_mut(), DIGCF_PRESENT);
+    let set = SetupDiGetClassDevsW(guid, std::ptr::null(), 0, DIGCF_PRESENT);
     if set == INVALID_HANDLE_VALUE {
         return Err("Windows не смогла открыть список PnP-устройств через SetupAPI.".to_string());
     }
