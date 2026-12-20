@@ -6,7 +6,6 @@ use windows_sys::Win32::Devices::DeviceAndDriverInstallation::{
     SetupDiEnumDeviceInfo, SetupDiGetClassDevsW, SetupDiGetDeviceInstanceIdW,
     SetupDiGetDeviceRegistryPropertyW, HDEVINFO, SP_DEVINFO_DATA, DIGCF_PRESENT,
 };
-use windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
 use windows_sys::Win32::System::EventLog::{
     EvtClose, EvtNext, EvtQuery, EvtRender, EvtQueryChannelPath, EvtQueryReverseDirection,
     EvtRenderEventXml, EVT_HANDLE,
@@ -118,8 +117,8 @@ fn power_saving(instance_id: &str) -> Option<bool> {
 }
 
 unsafe fn enumerate_class(guid: &GUID, output: &mut HashMap<String, Device>) -> Result<(), String> {
-    let set = SetupDiGetClassDevsW(guid, std::ptr::null(), 0, DIGCF_PRESENT);
-    if set == INVALID_HANDLE_VALUE {
+    let set = SetupDiGetClassDevsW(guid, std::ptr::null(), std::ptr::null_mut(), DIGCF_PRESENT);
+    if set == -1 {
         return Err("Windows не смогла открыть список PnP-устройств через SetupAPI.".to_string());
     }
     let mut index = 0u32;
