@@ -100,10 +100,10 @@ button:disabled{opacity:.42;cursor:wait}
 <header class="topbar">
   <div class="brand">
     <div class="logo"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="3"></rect><path d="M7 9v2m4-2v2m4-2v2m4-2v2M7 15h10"></path></svg></div>
-    <div><div class="brand-title">USB Диагностика</div><div class="brand-sub">Windows · HID / USB / A4Tech KR-3 · 0.1.4</div></div>
+    <div><div class="brand-title">USB Диагностика</div><div class="brand-sub">Windows · HID / USB / A4Tech KR-3 · 0.1.5</div></div>
   </div>
   <div class="top-actions">
-    <span class="pill" id="monitor-pill"><i></i><span id="monitor-label">Запуск мониторинга...</span></span>
+    <span class="pill" id="monitor-pill"><i></i><span id="monitor-label">Ожидание запуска</span></span>
     <button class="btn" id="scan-button">Сканировать</button>
     <button class="btn primary fix" id="fix-button" disabled>Исправить клавиатуру</button>
   </div>
@@ -131,7 +131,7 @@ button:disabled{opacity:.42;cursor:wait}
     </section>
   </div>
 </main>
-<div class="bottomline">PnP / WMI / Kernel-PnP / DriverFrameworks · Перезапуск контроллеров материнской платы запрещён</div>
+<div class="bottomline">SetupAPI / Win32 Event Log / Kernel-PnP · Перезапуск контроллеров материнской платы запрещён</div>
 </div>
 <div class="toast" id="toast"></div>
 <script>
@@ -157,7 +157,11 @@ function toast(message) {
   clearTimeout(toastTimer);
   toastTimer = setTimeout(function() { node.classList.remove("show"); }, 3500);
 }
-function reportError(error) { toast(String(error)); }
+function reportError(error) {
+  const message = String(error);
+  toast(message);
+  addEvent({timestamp:new Date().toISOString(),level:"Ошибка",source:"USB Diagnostics",category:"Ошибка диагностики",message});
+}
 function priority(device) {
   const name = (device.name + " " + device.manufacturer + " " + device.instanceId).toLowerCase();
   if (name.includes("a4tech")) return 0;
@@ -420,10 +424,11 @@ if (eventApi && eventApi.listen) {
   eventApi.listen("usb-event", function(event) { addEvent(event.payload); }).catch(reportError);
 }
 async function boot() {
-  await restoreEvents();
   await scanDevices();
-  await startMonitoring();
-  await loadDiagnosis();
+  setTimeout(async function() {
+    await loadDiagnosis();
+    await startMonitoring();
+  }, 1500);
 }
 boot();
 </script>
