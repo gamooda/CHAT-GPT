@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
-  "identifier": "launcher-capability",
-  "description": "Local launcher access to Tauri core APIs",
-  "windows": ["launcher"],
-  "permissions": ["core:default"]
+  "identifier": "main-capability",
+  "description": "Доступ интерфейса к командам и событиям приложения",
+  "windows": ["main"],
+  "permissions": ["core:default", "core:event:default"]
 }

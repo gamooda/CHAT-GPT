@@ -3,248 +3,566 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<meta name="theme-color" content="#171717">
-<title>ChatGPT Desktop</title>
+<meta name="theme-color" content="#111318">
+<title>USB Диагностика</title>
 <style>
-:root{color-scheme:dark;font-family:Inter,"Segoe UI",Arial,sans-serif;background:#171717;color:#ececec;font-synthesis:none;text-rendering:optimizeLegibility}
+:root{color-scheme:dark;font-family:"Segoe UI",Inter,Arial,sans-serif;background:#111318;color:#e8eaf0;font-synthesis:none;text-rendering:optimizeLegibility;--bg:#111318;--panel:#191c23;--line:#2b303b;--muted:#9299a8;--text:#e8eaf0;--accent:#8b7cff;--green:#43c98b;--yellow:#e4b75b;--red:#ef6c78;--blue:#6ca9ff}
 *{box-sizing:border-box}
 html,body{min-width:320px;min-height:100%;margin:0}
-body{min-height:100vh;background:radial-gradient(ellipse at 50% 0%,#282828 0%,#1d1d1d 40%,#171717 78%);padding:36px 22px 28px}
-.shell{width:min(620px,100%);margin:0 auto}
-.top{display:flex;align-items:center;gap:13px;margin:0 0 30px}
-.mark{width:42px;height:42px;border-radius:14px;background:#f2f2f2;display:grid;place-items:center;color:#171717;font-size:23px;font-weight:700}
-.brand{font-size:15px;font-weight:650;letter-spacing:.1px}
-.version{margin-top:4px;color:#858585;font-size:12px}
-h1{font-size:28px;line-height:1.2;letter-spacing:-.7px;font-weight:650;margin:0 0 9px}
-.subtitle{margin:0 0 25px;color:#a1a1aa;font-size:14px;line-height:1.55}
-.card{background:rgba(38,38,38,.92);border:1px solid #383838;border-radius:18px;padding:21px;margin:0 0 15px;box-shadow:0 16px 50px #0002}
-.card-head{display:flex;align-items:center;justify-content:space-between;gap:14px;margin-bottom:18px}
-.card-title{font-size:15px;font-weight:650}
-.card-note{font-size:12px;color:#858585;margin-top:5px}
-.switch-wrap{display:flex;align-items:center;gap:10px;color:#c8c8c8;font-size:13px}
-.switch{position:relative;width:42px;height:24px;flex-shrink:0}
-.switch input{position:absolute;opacity:0;width:1px;height:1px}
-.track{position:absolute;inset:0;border-radius:30px;background:#555;cursor:pointer;transition:background .18s}
-.track:after{content:"";position:absolute;width:18px;height:18px;left:3px;top:3px;border-radius:50%;background:#fff;transition:transform .18s}
-.switch input:checked+.track{background:#10a37f}
-.switch input:checked+.track:after{transform:translateX(18px)}
-.grid{display:grid;grid-template-columns:1fr 132px;gap:13px}
-.grid.auth{grid-template-columns:1fr 1fr}
-.field{display:flex;flex-direction:column;gap:7px;min-width:0}
-.field label{font-size:12px;color:#b5b5b5}
-input,select{width:100%;height:43px;border:1px solid #494949;border-radius:10px;background:#202020;color:#eee;padding:0 12px;font-family:inherit;font-size:13px;outline:none;transition:border-color .15s,background .15s}
-input:focus,select:focus{border-color:#777;background:#222}
-input:disabled,select:disabled{opacity:.42;cursor:not-allowed}
-select{appearance:none;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23aaa' stroke-width='2'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");background-repeat:no-repeat;background-position:right 13px center;padding-right:32px}
-.row{margin-top:14px}
-.actions{display:flex;align-items:center;gap:10px;margin-top:18px}
-button{border:0;border-radius:11px;cursor:pointer;font-family:inherit;font-size:13px;font-weight:600;transition:background .15s,transform .15s,opacity .15s}
-button:active{transform:translateY(1px)}
-button:disabled{opacity:.48;cursor:wait}
-.secondary{height:42px;padding:0 16px;background:#373737;color:#eee;border:1px solid #4a4a4a}
-.secondary:hover{background:#444}
-.primary{height:48px;width:100%;background:#f1f1f1;color:#171717;font-size:14px;margin-top:4px}
-.primary:hover{background:#fff}
-.result{display:none;margin-top:16px;padding:14px;border:1px solid #424242;border-radius:12px;background:#202020}
-.result.visible{display:block}
-.result-top{display:flex;align-items:center;gap:9px;font-size:13px;font-weight:650;margin-bottom:12px}
-.dot{width:8px;height:8px;border-radius:50%;background:#888}
-.result.good .dot{background:#22c55e;box-shadow:0 0 10px #22c55e66}
-.result.bad .dot{background:#ef4444;box-shadow:0 0 10px #ef444466}
-.metrics{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:11px}
-.metric{min-width:0}
-.metric-label{font-size:11px;color:#858585;margin-bottom:4px}
-.metric-value{font-size:13px;color:#e5e5e5;overflow-wrap:anywhere}
-.result-detail{font-size:11px;line-height:1.5;color:#999;margin-top:12px}
-.footer{font-size:11px;color:#777;text-align:center;line-height:1.6;margin:19px 8px 0}
-.footer span{color:#999}
-@media(max-width:520px){body{padding:24px 14px}.top{margin-bottom:25px}h1{font-size:25px}.card{padding:17px}.grid{grid-template-columns:minmax(0,1fr) 112px}.grid.auth{grid-template-columns:1fr}.actions{align-items:stretch}.secondary{padding:0 12px}.metrics{grid-template-columns:1fr 1fr}}
+body{min-height:100vh;background:radial-gradient(ellipse at 48% -15%,#232638 0,#151820 42%,#111318 77%);font-size:13px}
+button,input,select{font:inherit}
+button{color:inherit;cursor:pointer}
+button:disabled{opacity:.45;cursor:wait}
+.app{width:min(1540px,100%);margin:0 auto;padding:24px 28px 30px}
+.topbar{display:flex;align-items:center;justify-content:space-between;gap:18px;margin-bottom:22px}
+.brand{display:flex;align-items:center;gap:12px;min-width:0}
+.logo{width:42px;height:42px;border-radius:13px;background:linear-gradient(145deg,#9b8cff,#6353cd);display:grid;place-items:center;box-shadow:0 6px 24px #7869ee33}
+.logo svg{width:24px;height:24px;stroke:#fff;fill:none;stroke-width:2}
+.brand-title{font-size:16px;font-weight:700;letter-spacing:.1px}
+.brand-sub{color:var(--muted);font-size:11px;margin-top:3px}
+.top-actions{display:flex;align-items:center;gap:9px;flex-wrap:wrap;justify-content:flex-end}
+.btn{height:36px;border:1px solid #343a47;border-radius:9px;background:#20242d;padding:0 13px;font-size:12px;font-weight:600;transition:background .15s,border-color .15s}
+.btn:hover{background:#292e39;border-color:#485064}
+.btn.primary{background:#7668e9;border-color:#7668e9;color:#fff}
+.btn.primary:hover{background:#887cf3}
+.btn.danger{border-color:#653b43;background:#2c2026;color:#ffb5bc}
+.btn.small{height:30px;padding:0 10px;font-size:11px}
+.pill{display:inline-flex;align-items:center;gap:7px;border:1px solid var(--line);border-radius:999px;padding:7px 10px;color:#c5c9d4;background:#191c23;font-size:11px;white-space:nowrap}
+.pill i{width:7px;height:7px;border-radius:50%;background:#697182}
+.pill.live i{background:var(--green);box-shadow:0 0 9px #43c98b88}
+.metrics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-bottom:20px}
+.metric{background:linear-gradient(145deg,#1c2028,#181b22);border:1px solid var(--line);border-radius:12px;padding:15px 16px;min-height:82px}
+.metric-label{color:var(--muted);font-size:11px}
+.metric-value{font-size:23px;font-weight:700;letter-spacing:-.7px;margin-top:7px}
+.metric-foot{color:#7f8796;font-size:10px;margin-top:2px}
+.tabs{display:flex;align-items:center;gap:6px;border-bottom:1px solid var(--line);margin-bottom:17px;overflow-x:auto}
+.tab{border:0;border-bottom:2px solid transparent;background:transparent;color:#9da4b2;padding:12px 15px 11px;font-size:12px;font-weight:650;white-space:nowrap}
+.tab:hover{color:#e2e5ec}
+.tab.active{color:#c6beff;border-color:var(--accent)}
+.page{display:none}
+.page.active{display:block}
+.panel{background:rgba(25,28,35,.95);border:1px solid var(--line);border-radius:13px;overflow:hidden}
+.panel-head{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px 16px;border-bottom:1px solid var(--line)}
+.panel-title{font-size:13px;font-weight:700}
+.panel-note{font-size:11px;color:var(--muted);margin-top:4px}
+.device-layout{display:grid;grid-template-columns:minmax(310px,390px) minmax(0,1fr);gap:14px}
+.device-toolbar{padding:12px;border-bottom:1px solid var(--line)}
+.search{width:100%;height:36px;border:1px solid #343a47;border-radius:8px;background:#14171d;color:var(--text);padding:0 11px;outline:none}
+.search:focus{border-color:#796ee1}
+.filters{display:flex;gap:5px;margin-top:9px;flex-wrap:wrap}
+.filter{height:27px;border:1px solid #333a47;border-radius:7px;background:#1a1e26;color:#9fa6b4;padding:0 9px;font-size:10px}
+.filter.active{background:#302c4a;border-color:#6257aa;color:#d4ceff}
+.device-list{max-height:660px;overflow:auto}
+.device-item{display:flex;align-items:center;gap:11px;padding:12px 13px;border-bottom:1px solid #272c35;cursor:pointer;min-width:0}
+.device-item:hover{background:#20242d}
+.device-item.active{background:#28263a;box-shadow:inset 3px 0 #8b7cff}
+.device-icon{width:34px;height:34px;border-radius:9px;background:#262b36;display:grid;place-items:center;color:#aab2c2;flex-shrink:0}
+.device-icon.key{background:#302b4d;color:#c5bcff}
+.device-icon svg{width:17px;height:17px;stroke:currentColor;fill:none;stroke-width:1.6}
+.device-main{min-width:0;flex:1}
+.device-name{font-size:12px;font-weight:650;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.device-sub{font-size:10px;color:var(--muted);margin-top:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.status{font-size:10px;font-weight:700;border-radius:6px;padding:4px 6px;white-space:nowrap;background:#25342e;color:#79e0ad}
+.status.warn{background:#3a3122;color:#efc56f}
+.status.bad{background:#3b252b;color:#ff9da7}
+.status.off{background:#292d35;color:#a2a9b5}
+.empty{padding:28px 18px;text-align:center;color:#8e96a5;font-size:12px;line-height:1.6}
+.detail-wrap{padding:16px}
+.detail-top{display:flex;align-items:flex-start;justify-content:space-between;gap:14px;margin-bottom:16px}
+.detail-name{font-size:17px;font-weight:700;line-height:1.3}
+.detail-id{font-size:10px;color:#9ba2b0;overflow-wrap:anywhere;line-height:1.5;margin-top:6px}
+.detail-tags{display:flex;gap:6px;flex-wrap:wrap;margin-top:9px}
+.tag{border:1px solid #3b4150;border-radius:6px;padding:4px 7px;font-size:10px;color:#b8bfcc;background:#20242c}
+.tag.focus{border-color:#6557aa;color:#c9c1ff;background:#2a2740}
+.info-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:9px;margin-bottom:17px}
+.info{padding:10px 11px;border:1px solid #303641;border-radius:9px;background:#171a21;min-width:0}
+.info-label{font-size:10px;color:#818998}
+.info-value{font-size:11px;font-weight:600;margin-top:5px;overflow-wrap:anywhere;line-height:1.4}
+.section-label{font-size:11px;font-weight:700;color:#c9ced8;margin:0 0 9px}
+.tree{border:1px solid #303641;border-radius:10px;background:#15181e;padding:12px;overflow:hidden}
+.tree-node{display:flex;align-items:center;gap:9px;padding:7px 8px;border-left:1px solid #414958;margin-left:12px;position:relative;min-width:0}
+.tree-node:before{content:"";position:absolute;left:-1px;top:50%;width:11px;border-top:1px solid #414958}
+.tree-node:first-child{margin-left:0;border-left:0}
+.tree-node:first-child:before{display:none}
+.tree-node.current{background:#2b2740;border-radius:7px;border-left-color:#8b7cff}
+.tree-type{font-size:9px;color:#8f98a8;text-transform:uppercase;white-space:nowrap}
+.tree-name{font-size:11px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.tree-id{font-size:9px;color:#7e8795;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-top:3px}
+.log-toolbar{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+select{height:32px;border:1px solid #363d49;border-radius:8px;background:#171a21;color:#dfe3eb;padding:0 9px;outline:none;font-size:11px}
+.log-list{max-height:690px;overflow:auto}
+.log-row{display:grid;grid-template-columns:155px 95px minmax(100px,160px) minmax(0,1fr);gap:10px;padding:11px 14px;border-bottom:1px solid #292e38;align-items:start}
+.log-time{font-size:10px;color:#8e97a7;font-variant-numeric:tabular-nums;white-space:nowrap;padding-top:2px}
+.log-level{font-size:10px;font-weight:700}
+.log-level.Ошибка,.log-level.Критическая{color:#ff8792}
+.log-level.Предупреждение{color:#ebc06b}
+.log-level.Информация{color:#72b9ff}
+.log-category{font-size:10px;color:#c2c7d2}
+.log-message{font-size:11px;color:#aab1bf;line-height:1.55;overflow-wrap:anywhere}
+.log-source{color:#777f8d;font-size:9px;margin-top:4px}
+.diag-grid{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(300px,.7fr);gap:14px;align-items:start}
+.findings{display:grid;gap:9px;padding:13px}
+.finding{border:1px solid #323844;border-radius:10px;background:#1b1f27;padding:13px}
+.finding-head{display:flex;align-items:center;gap:8px;font-size:12px;font-weight:700}
+.finding-dot{width:8px;height:8px;border-radius:50%;background:#8791a3;flex-shrink:0}
+.finding.error .finding-dot{background:var(--red)}
+.finding.warn .finding-dot{background:var(--yellow)}
+.finding.info .finding-dot{background:var(--blue)}
+.finding-details{font-size:11px;color:#9fa7b5;line-height:1.6;margin-top:8px;white-space:pre-wrap;overflow-wrap:anywhere}
+.power-card{padding:15px;border-bottom:1px solid var(--line)}
+.power-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:8px 0;border-bottom:1px solid #2a2f38;font-size:11px}
+.power-row:last-child{border-bottom:0}
+.power-value{font-weight:700}
+.power-value.on{color:#edc16e}
+.power-value.off{color:#78dba8}
+.fix-panel{padding:15px}
+.fix-title{font-size:13px;font-weight:700}
+.fix-note{font-size:11px;color:#969eac;line-height:1.55;margin-top:7px}
+.fix-select{width:100%;margin-top:12px;height:38px}
+.fix-btn{width:100%;margin-top:11px;height:40px}
+.result-box{display:none;margin:12px 15px 15px;padding:12px;border:1px solid #3a4651;background:#1a2526;border-radius:9px;color:#a9dfca;font-size:11px;line-height:1.5;white-space:pre-wrap;overflow-wrap:anywhere}
+.result-box.visible{display:block}
+.footer{font-size:10px;color:#707887;text-align:center;margin-top:20px}
+.toast{position:fixed;right:24px;bottom:24px;max-width:min(420px,calc(100vw - 32px));padding:12px 15px;border:1px solid #4a5262;border-radius:10px;background:#232833;color:#e7eaf0;box-shadow:0 12px 40px #0007;font-size:12px;opacity:0;transform:translateY(9px);pointer-events:none;transition:all .2s;z-index:10}
+.toast.show{opacity:1;transform:translateY(0)}
+@media(max-width:980px){.app{padding:18px 16px 26px}.device-layout{grid-template-columns:minmax(275px,340px) minmax(0,1fr)}.info-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.diag-grid{grid-template-columns:1fr}}
+@media(max-width:700px){.topbar{align-items:flex-start;flex-direction:column}.top-actions{justify-content:flex-start}.metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.device-layout{grid-template-columns:1fr}.device-list{max-height:350px}.detail-wrap{padding:13px}.log-row{grid-template-columns:1fr auto;gap:5px 10px}.log-category{grid-column:1}.log-message{grid-column:1/-1}.log-time{grid-column:1}.log-level{grid-column:2;grid-row:1;text-align:right}.info-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:420px){.app{padding:14px 10px 22px}.metrics{gap:7px}.metric{padding:12px;min-height:75px}.metric-value{font-size:20px}.detail-top{flex-direction:column}.top-actions{gap:6px}.btn{padding:0 10px}.info-grid{grid-template-columns:1fr 1fr}.log-row{padding:10px}.panel-head{padding:12px}}
 </style>
 </head>
 <body>
-<div class="shell">
-<header class="top">
-<div class="mark">✳</div>
-<div>
-<div class="brand">ChatGPT Desktop</div>
-<div class="version">Windows · Tauri v2 · 0.1.2</div>
-</div>
+<div class="app">
+<header class="topbar">
+  <div class="brand">
+    <div class="logo"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="3"></rect><path d="M7 9v2m4-2v2m4-2v2m4-2v2M7 15h10"></path></svg></div>
+    <div><div class="brand-title">USB Диагностика</div><div class="brand-sub">Windows · USB / HID / PnP · версия 0.1.3</div></div>
+  </div>
+  <div class="top-actions">
+    <span class="pill" id="monitor-pill"><i></i><span id="monitor-label">Мониторинг выключен</span></span>
+    <button class="btn" id="scan-button">Сканировать</button>
+    <button class="btn primary" id="monitor-button">Запустить мониторинг</button>
+  </div>
 </header>
-<main>
-<h1>Подключение к ChatGPT</h1>
-<p class="subtitle">Настрой подключение, проверь доступность сервиса и открой ChatGPT в отдельном окне приложения.</p>
-<section class="card">
-<div class="card-head">
-<div>
-<div class="card-title">Прокси-соединение</div>
-<div class="card-note">Параметры сохраняются автоматически на этом компьютере</div>
-</div>
-<label class="switch-wrap">
-<span id="switch-label">Выключен</span>
-<span class="switch">
-<input id="enabled" type="checkbox">
-<span class="track"></span>
-</span>
-</label>
-</div>
-<div class="grid">
-<div class="field">
-<label for="protocol">Протокол</label>
-<select id="protocol">
-<option value="SOCKS5">SOCKS5</option>
-<option value="HTTP">HTTP</option>
-</select>
-</div>
-<div class="field">
-<label for="port">Порт</label>
-<input id="port" type="text" inputmode="numeric" placeholder="1080">
-</div>
-</div>
-<div class="field row">
-<label for="host">IP / Хост</label>
-<input id="host" type="text" autocomplete="off" placeholder="127.0.0.1">
-</div>
-<div class="grid auth row">
-<div class="field">
-<label for="username">Логин (необязательно)</label>
-<input id="username" type="text" autocomplete="off" placeholder="Логин прокси">
-</div>
-<div class="field">
-<label for="password">Пароль (необязательно)</label>
-<input id="password" type="password" autocomplete="new-password" placeholder="Пароль прокси">
-</div>
-</div>
-<div class="actions">
-<button class="secondary" id="test-button" type="button">Проверить прокси</button>
-</div>
-<div id="result" class="result">
-<div class="result-top"><span class="dot"></span><span id="result-title">Результат проверки</span></div>
-<div class="metrics">
-<div class="metric"><div class="metric-label">Задержка</div><div class="metric-value" id="metric-ping">—</div></div>
-<div class="metric"><div class="metric-label">Внешний IP</div><div class="metric-value" id="metric-ip">—</div></div>
-<div class="metric"><div class="metric-label">Местоположение</div><div class="metric-value" id="metric-location">—</div></div>
-<div class="metric"><div class="metric-label">Провайдер</div><div class="metric-value" id="metric-provider">—</div></div>
-<div class="metric"><div class="metric-label">ChatGPT</div><div class="metric-value" id="metric-chatgpt">—</div></div>
-</div>
-<div class="result-detail" id="result-detail"></div>
-</div>
+<section class="metrics">
+  <div class="metric"><div class="metric-label">Устройств в дереве</div><div class="metric-value" id="metric-devices">—</div><div class="metric-foot">USB, HID и родительские узлы</div></div>
+  <div class="metric"><div class="metric-label">Клавиатуры / HID</div><div class="metric-value" id="metric-keyboards">—</div><div class="metric-foot">A4Tech и USB Input Device</div></div>
+  <div class="metric"><div class="metric-label">Коды ошибок</div><div class="metric-value" id="metric-errors">—</div><div class="metric-foot">Проблемные PnP-устройства</div></div>
+  <div class="metric"><div class="metric-label">События в логе</div><div class="metric-value" id="metric-events">0</div><div class="metric-foot">Живой мониторинг и журнал Windows</div></div>
 </section>
-<button class="primary" id="open-button" type="button">Открыть ChatGPT</button>
-<div class="footer">Данные прокси хранятся в <span>cache/proxy.json</span> рядом с приложением.<br>Для сохранения сессии не удаляй папку <span>cache</span>.</div>
+<nav class="tabs">
+  <button class="tab active" data-tab="devices">Устройства и клавиатура</button>
+  <button class="tab" data-tab="events">Живой лог событий</button>
+  <button class="tab" data-tab="diagnostics">Диагностика и фиксы</button>
+</nav>
+<main>
+<section class="page active" id="page-devices">
+  <div class="device-layout">
+    <div class="panel">
+      <div class="panel-head"><div><div class="panel-title">Дерево подключённых устройств</div><div class="panel-note" id="scan-time">Ожидание первого сканирования</div></div><button class="btn small" id="list-refresh">Обновить</button></div>
+      <div class="device-toolbar">
+        <input class="search" id="device-search" placeholder="Поиск: A4Tech, KR-3, VID, PID, HID..." autocomplete="off">
+        <div class="filters">
+          <button class="filter active" data-filter="all">Все</button><button class="filter" data-filter="keyboard">Клавиатуры</button><button class="filter" data-filter="usb">USB</button><button class="filter" data-filter="hid">HID</button><button class="filter" data-filter="errors">Ошибки</button>
+        </div>
+      </div>
+      <div class="device-list" id="device-list"><div class="empty">Нажмите «Сканировать», чтобы получить дерево PnP.</div></div>
+    </div>
+    <div class="panel">
+      <div class="panel-head"><div><div class="panel-title">Карточка устройства</div><div class="panel-note">Идентификаторы, состояние и цепочка подключения</div></div><span class="pill" id="detail-state"><i></i>Не выбрано</span></div>
+      <div class="detail-wrap" id="device-detail"><div class="empty">Выберите клавиатуру или USB-устройство слева.</div></div>
+    </div>
+  </div>
+</section>
+<section class="page" id="page-events">
+  <div class="panel">
+    <div class="panel-head"><div><div class="panel-title">Системные события USB / HID</div><div class="panel-note">Подключения, отключения, сбросы, ошибки дескрипторов и Kernel-PnP</div></div>
+      <div class="log-toolbar"><select id="log-filter"><option value="all">Все уровни</option><option value="Ошибка">Ошибки</option><option value="Предупреждение">Предупреждения</option><option value="Информация">Информация</option></select><button class="btn small" id="clear-log">Очистить экран</button></div>
+    </div>
+    <div class="log-list" id="log-list"><div class="empty">Запустите мониторинг. События Windows за последние 24 часа загрузятся после диагностики.</div></div>
+  </div>
+</section>
+<section class="page" id="page-diagnostics">
+  <div class="diag-grid">
+    <div class="panel">
+      <div class="panel-head"><div><div class="panel-title">Автоматический анализ</div><div class="panel-note" id="diag-time">Сканирование ещё не запускалось</div></div><button class="btn small" id="diagnose-button">Запустить диагностику</button></div>
+      <div class="findings" id="findings"><div class="empty">Запустите диагностику для анализа кодов ошибок, параметров питания и журнала событий Windows.</div></div>
+    </div>
+    <div class="panel">
+      <div class="panel-head"><div><div class="panel-title">Энергосбережение USB</div><div class="panel-note">Активная схема питания Windows</div></div></div>
+      <div class="power-card">
+        <div class="power-row"><span>От сети (AC)</span><span class="power-value" id="power-ac">Не проверено</span></div>
+        <div class="power-row"><span>От батареи (DC)</span><span class="power-value" id="power-dc">Не проверено</span></div>
+        <div class="power-row"><span>События за 24 часа</span><span class="power-value" id="power-events">—</span></div>
+      </div>
+      <div class="fix-panel">
+        <div class="fix-title">Быстрое исправление клавиатуры</div>
+        <div class="fix-note">Отключает параметры энергосбережения у выбранной клавиатуры и её USB-хабов, отключает USB Selective Suspend и выполняет программный перезапуск клавиатуры. Появится запрос администратора Windows.</div>
+        <select class="fix-select" id="fix-device"><option value="">Клавиатуры не найдены</option></select>
+        <button class="btn primary fix-btn" id="fix-button">Исправить и перезапустить</button>
+      </div>
+      <div class="result-box" id="fix-result"></div>
+    </div>
+  </div>
+  <div class="panel" style="margin-top:14px">
+    <div class="panel-head"><div><div class="panel-title">Отчёт диагностики</div><div class="panel-note">Полный PnP-список, дерево родителей и события Windows</div></div>
+      <div class="log-toolbar"><button class="btn small" id="save-report">Сохранить TXT</button><button class="btn small primary" id="copy-report">Копировать отчёт</button></div>
+    </div>
+    <div class="panel-note" style="padding:0 16px 14px">Файл USB-Diagnostics-Report.txt сохраняется рядом с USB-Diagnostics.exe. Если приложение запущено из защищённой папки, каталог должен быть доступен для записи.</div>
+  </div>
+</section>
 </main>
+<div class="footer">Данные получаются из PnP / WMI / системного журнала Windows. Универсального программного измерения напряжения USB-порта нет.</div>
 </div>
+<div class="toast" id="toast"></div>
 <script>
 const invoke = window.__TAURI__.core.invoke;
-const fields = ["enabled","protocol","host","port","username","password"];
+const eventApi = window.__TAURI__.event;
 const byId = id => document.getElementById(id);
-let saveTimer;
+let devices = [];
+let diagnosis = null;
+let selectedId = "";
+let activeFilter = "all";
+let monitorActive = false;
+let logEvents = [];
+let toastTimer = null;
 
-function collectSettings() {
-    return {
-        enabled: byId("enabled").checked,
-        protocol: byId("protocol").value,
-        host: byId("host").value.trim(),
-        port: byId("port").value.trim(),
-        username: byId("username").value,
-        password: byId("password").value
-    };
+function escapeHtml(value) {
+  return String(value == null ? "" : value).replace(/[&<>"']/g, function(char) {
+    return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[char];
+  });
 }
-
-function updateEnabledState() {
-    const enabled = byId("enabled").checked;
-    byId("switch-label").textContent = enabled ? "Включен" : "Выключен";
-    for (const id of ["protocol","host","port","username","password"]) {
-        byId(id).disabled = !enabled;
+function toast(message) {
+  const node = byId("toast");
+  node.textContent = message;
+  node.classList.add("show");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(function() { node.classList.remove("show"); }, 3300);
+}
+function showError(error) { toast(String(error)); }
+function switchTab(name) {
+  document.querySelectorAll(".tab").forEach(function(button) { button.classList.toggle("active", button.dataset.tab === name); });
+  document.querySelectorAll(".page").forEach(function(page) { page.classList.toggle("active", page.id === "page-" + name); });
+}
+function updateMetrics() {
+  byId("metric-devices").textContent = devices.length;
+  byId("metric-keyboards").textContent = devices.filter(function(item) { return item.isKeyboard || item.isFocus; }).length;
+  byId("metric-errors").textContent = devices.filter(function(item) { return item.present && item.problemCode > 0; }).length;
+  byId("metric-events").textContent = logEvents.length;
+}
+function statusClass(device) {
+  if (device.status === "Code 43" || device.status === "Ошибка") return "bad";
+  if (device.status === "Отключено") return "off";
+  if (device.problemCode > 0) return "warn";
+  return "";
+}
+function deviceGlyph(device) {
+  if (device.isKeyboard || device.isFocus) return '<svg viewBox="0 0 24 24"><rect x="2.5" y="5" width="19" height="14" rx="2.5"/><path d="M6 9h1m3 0h1m3 0h1m3 0h1M6 12h1m3 0h1m3 0h1m3 0h1M8 15h8"/></svg>';
+  if (device.isHub) return '<svg viewBox="0 0 24 24"><rect x="7" y="3" width="10" height="5" rx="1"/><path d="M12 8v5M5 13h14M5 13v5m7-5v5m7-5v5"/></svg>';
+  if (device.isController) return '<svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="2"/><path d="M8 8h8v8H8zM2 8h2m-2 4h2m-2 4h2m16-8h2m-2 4h2m-2 4h2"/></svg>';
+  return '<svg viewBox="0 0 24 24"><rect x="8" y="3" width="8" height="18" rx="2"/><path d="M10 7h4m-4 4h4m-4 4h4"/></svg>';
+}
+function deviceKind(device) {
+  if (device.isKeyboard || device.isFocus) return "Клавиатура / HID";
+  if (device.isController) return "USB-контроллер";
+  if (device.isHub) return "USB-концентратор";
+  if (device.isUsb) return "USB-устройство";
+  return device.class || "PnP-устройство";
+}
+function matchesFilter(device) {
+  if (activeFilter === "keyboard" && !(device.isKeyboard || device.isFocus)) return false;
+  if (activeFilter === "usb" && !device.isUsb) return false;
+  if (activeFilter === "hid" && !/HID/i.test(device.class + device.instanceId)) return false;
+  if (activeFilter === "errors" && !(device.present && device.problemCode > 0)) return false;
+  const query = byId("device-search").value.trim().toLowerCase();
+  if (query && ![device.name,device.instanceId,device.manufacturer,device.vid,device.pid,device.class].join(" ").toLowerCase().includes(query)) return false;
+  return true;
+}
+function renderDeviceList() {
+  const list = byId("device-list");
+  const filtered = devices.filter(matchesFilter);
+  if (!filtered.length) {
+    list.innerHTML = '<div class="empty">По заданным условиям устройств нет.</div>';
+    return;
+  }
+  list.innerHTML = filtered.map(function(device) {
+    const isActive = selectedId === device.instanceId;
+    const hint = [device.manufacturer,device.vid ? "VID " + device.vid : "",device.pid ? "PID " + device.pid : ""].filter(Boolean).join(" · ") || deviceKind(device);
+    const focus = device.isFocus ? '<span class="tag focus">Фокус</span>' : "";
+    return '<div class="device-item ' + (isActive ? "active" : "") + '" data-instance="' + escapeHtml(device.instanceId) + '">' +
+      '<div class="device-icon ' + ((device.isKeyboard || device.isFocus) ? "key" : "") + '">' + deviceGlyph(device) + '</div>' +
+      '<div class="device-main"><div class="device-name">' + escapeHtml(device.name) + '</div><div class="device-sub">' + escapeHtml(hint) + '</div></div>' +
+      focus + '<span class="status ' + statusClass(device) + '">' + escapeHtml(device.status) + '</span></div>';
+  }).join("");
+}
+function chainFor(device) {
+  const chain = [];
+  let current = device;
+  const used = new Set();
+  for (let count = 0; current && count < 10; count++) {
+    if (used.has(current.instanceId)) break;
+    used.add(current.instanceId);
+    chain.push(current);
+    current = devices.find(function(item) { return item.instanceId === current.parentInstanceId; });
+  }
+  return chain.reverse();
+}
+function renderDeviceDetail() {
+  const device = devices.find(function(item) { return item.instanceId === selectedId; });
+  if (!device) {
+    byId("detail-state").innerHTML = "<i></i>Не выбрано";
+    byId("device-detail").innerHTML = '<div class="empty">Выберите клавиатуру или USB-устройство слева.</div>';
+    return;
+  }
+  const state = statusClass(device);
+  const stateColor = state === "bad" ? "var(--red)" : state === "warn" ? "var(--yellow)" : state === "off" ? "#8b93a1" : "var(--green)";
+  byId("detail-state").innerHTML = '<i style="background:' + stateColor + '"></i>' + escapeHtml(device.status);
+  const tags = [
+    device.isFocus ? '<span class="tag focus">Приоритетная клавиатура</span>' : "",
+    device.isKeyboard ? '<span class="tag">Клавиатура</span>' : "",
+    device.isHub ? '<span class="tag">USB-хаб</span>' : "",
+    device.isController ? '<span class="tag">Контроллер</span>' : "",
+    device.isUsb ? '<span class="tag">USB</span>' : "",
+    device.class ? '<span class="tag">' + escapeHtml(device.class) + '</span>' : ""
+  ].filter(Boolean).join("");
+  const values = [
+    ["Производитель",device.manufacturer || "Не определён"],
+    ["VID / PID",[device.vid ? "VID " + device.vid : "VID —",device.pid ? "PID " + device.pid : "PID —"].join(" · ")],
+    ["Код проблемы",device.problemCode ? String(device.problemCode) : "Нет"],
+    ["Присутствует",device.present ? "Да" : "Нет"],
+    ["Энергосбережение",device.powerSaving == null ? "Не определено" : device.powerSaving ? "Включено" : "Выключено"],
+    ["Порт / расположение",device.location || "Не предоставлено"],
+    ["Версия драйвера",device.driverVersion || "Не определена"],
+    ["Служба драйвера",device.service || "Не определена"],
+    ["Родитель",device.parentInstanceId || "Корневое устройство"]
+  ];
+  const chain = chainFor(device);
+  let html = '<div class="detail-top"><div><div class="detail-name">' + escapeHtml(device.name) + '</div><div class="detail-id">' + escapeHtml(device.instanceId) + '</div><div class="detail-tags">' + tags + '</div></div><span class="status ' + state + '">' + escapeHtml(device.status) + '</span></div>';
+  html += '<div class="info-grid">' + values.map(function(pair) {
+    return '<div class="info"><div class="info-label">' + escapeHtml(pair[0]) + '</div><div class="info-value">' + escapeHtml(pair[1]) + '</div></div>';
+  }).join("") + '</div>';
+  html += '<div class="section-label">Цепочка подключения: контроллер → хабы → устройство</div><div class="tree">';
+  html += chain.map(function(item) {
+    return '<div class="tree-node ' + (item.instanceId === device.instanceId ? "current" : "") + '">' +
+      '<div class="device-icon ' + ((item.isKeyboard || item.isFocus) ? "key" : "") + '" style="width:28px;height:28px">' + deviceGlyph(item) + '</div>' +
+      '<div style="min-width:0;flex:1"><div class="tree-type">' + escapeHtml(deviceKind(item)) + '</div><div class="tree-name">' + escapeHtml(item.name) + '</div><div class="tree-id">' + escapeHtml(item.instanceId) + '</div></div>' +
+      '<span class="status ' + statusClass(item) + '">' + escapeHtml(item.status) + '</span></div>';
+  }).join("");
+  if (chain.length === 1) html += '<div class="device-sub" style="margin:8px 0 0 8px">Родительские узлы не удалось получить из PnP.</div>';
+  html += '</div>';
+  byId("device-detail").innerHTML = html;
+}
+function renderFixSelector() {
+  const selector = byId("fix-device");
+  const keyboards = devices.filter(function(item) { return item.isKeyboard || item.isFocus; });
+  if (!keyboards.length) {
+    selector.innerHTML = '<option value="">Клавиатуры не найдены</option>';
+    byId("fix-button").disabled = true;
+    return;
+  }
+  byId("fix-button").disabled = false;
+  selector.innerHTML = keyboards.map(function(item) {
+    return '<option value="' + escapeHtml(item.instanceId) + '">' + escapeHtml(item.name) + (item.vid ? " · VID " + escapeHtml(item.vid) : "") + '</option>';
+  }).join("");
+  const preferred = keyboards.find(function(item) { return item.instanceId === selectedId; }) || keyboards.find(function(item) { return item.isFocus; }) || keyboards[0];
+  selector.value = preferred.instanceId;
+}
+function renderDevicePage() {
+  renderDeviceList();
+  renderDeviceDetail();
+  updateMetrics();
+  renderFixSelector();
+}
+function renderDiagnosis(data) {
+  diagnosis = data;
+  devices = data.devices || devices;
+  byId("diag-time").textContent = "Проверка: " + data.scannedAt;
+  byId("power-ac").textContent = data.power && data.power.acEnabled != null ? (data.power.acEnabled ? "Включено" : "Выключено") : "Не определено";
+  byId("power-dc").textContent = data.power && data.power.dcEnabled != null ? (data.power.dcEnabled ? "Включено" : "Выключено") : "Не определено";
+  byId("power-ac").className = "power-value " + (data.power && data.power.acEnabled ? "on" : "off");
+  byId("power-dc").className = "power-value " + (data.power && data.power.dcEnabled ? "on" : "off");
+  byId("power-events").textContent = (data.events || []).length;
+  byId("findings").innerHTML = (data.findings || []).map(function(item) {
+    const severity = item.severity === "Ошибка" ? "error" : item.severity === "Внимание" ? "warn" : "info";
+    return '<div class="finding ' + severity + '"><div class="finding-head"><span class="finding-dot"></span>' + escapeHtml(item.title) + '<span class="tag" style="margin-left:auto">' + escapeHtml(item.severity) + '</span></div><div class="finding-details">' + escapeHtml(item.details) + '</div></div>';
+  }).join("") || '<div class="empty">Выводов нет.</div>';
+  if (!selectedId || !devices.some(function(item) { return item.instanceId === selectedId; })) {
+    const first = devices.find(function(item) { return item.isFocus; }) || devices.find(function(item) { return item.isKeyboard; });
+    selectedId = first ? first.instanceId : "";
+  }
+  renderDevicePage();
+  renderEventsPage();
+}
+function renderEventsPage() {
+  const level = byId("log-filter").value;
+  const visible = logEvents.filter(function(item) { return level === "all" || item.level === level || (level === "Ошибка" && item.level === "Критическая"); });
+  const list = byId("log-list");
+  if (!visible.length) {
+    list.innerHTML = '<div class="empty">Подходящих событий пока нет. Включите мониторинг или запустите диагностику.</div>';
+    updateMetrics();
+    return;
+  }
+  list.innerHTML = visible.slice().reverse().map(function(item) {
+    return '<div class="log-row"><div class="log-time">' + escapeHtml(item.timestamp) + '</div><div class="log-level ' + escapeHtml(item.level) + '">' + escapeHtml(item.level) + '</div><div><div class="log-category">' + escapeHtml(item.category) + '</div><div class="log-source">' + escapeHtml(item.source) + (item.eventId ? " · ID " + escapeHtml(item.eventId) : "") + '</div></div><div class="log-message">' + escapeHtml(item.message) + '</div></div>';
+  }).join("");
+  updateMetrics();
+}
+function addLog(item) {
+  logEvents.push(item);
+  if (logEvents.length > 1200) logEvents.splice(0, logEvents.length - 1200);
+  renderEventsPage();
+}
+async function runScan() {
+  const button = byId("scan-button");
+  button.disabled = true;
+  button.textContent = "Сканирование...";
+  try {
+    devices = await invoke("scan_devices");
+    if (!selectedId || !devices.some(function(item) { return item.instanceId === selectedId; })) {
+      const first = devices.find(function(item) { return item.isFocus; }) || devices.find(function(item) { return item.isKeyboard; }) || devices[0];
+      selectedId = first ? first.instanceId : "";
     }
+    byId("scan-time").textContent = "Последнее сканирование: " + new Date().toLocaleTimeString("ru-RU");
+    renderDevicePage();
+    toast("Найдено устройств: " + devices.length);
+  } catch (error) {
+    showError(error);
+  } finally {
+    button.disabled = false;
+    button.textContent = "Сканировать";
+  }
 }
-
-async function saveSettings(showStatus = false) {
-    const settings = collectSettings();
-    await invoke("save_proxy_settings", { settings });
-    if (showStatus) {
-        byId("result").className = "result visible";
-        byId("result-title").textContent = "Настройки сохранены";
-        byId("result-detail").textContent = "Параметры подключения сохранены локально.";
+async function runDiagnosis() {
+  const button = byId("diagnose-button");
+  button.disabled = true;
+  button.textContent = "Анализ...";
+  try {
+    const data = await invoke("run_diagnostics");
+    renderDiagnosis(data);
+    switchTab("diagnostics");
+    toast("Диагностика завершена. Выводов: " + data.findings.length);
+  } catch (error) {
+    showError(error);
+  } finally {
+    button.disabled = false;
+    button.textContent = "Запустить диагностику";
+  }
+}
+function updateMonitorState(active) {
+  monitorActive = active;
+  byId("monitor-pill").classList.toggle("live", active);
+  byId("monitor-label").textContent = active ? "Мониторинг активен" : "Мониторинг выключен";
+  byId("monitor-button").textContent = active ? "Остановить мониторинг" : "Запустить мониторинг";
+  byId("monitor-button").classList.toggle("danger", active);
+}
+async function toggleMonitor() {
+  try {
+    if (monitorActive) {
+      await invoke("stop_monitor");
+      updateMonitorState(false);
+    } else {
+      await invoke("start_monitor");
+      updateMonitorState(true);
+      switchTab("events");
     }
+  } catch (error) {
+    showError(error);
+  }
 }
-
-function scheduleSave() {
-    updateEnabledState();
-    clearTimeout(saveTimer);
-    saveTimer = setTimeout(() => saveSettings(false).catch(showError), 350);
+async function restoreEvents() {
+  try {
+    const saved = await invoke("recent_events");
+    if (Array.isArray(saved)) logEvents = saved;
+    renderEventsPage();
+  } catch (error) {
+    showError(error);
+  }
 }
-
-function showError(error) {
-    byId("result").className = "result visible bad";
-    byId("result-title").textContent = "Ошибка";
-    byId("result-detail").textContent = String(error);
+async function quickFix() {
+  const instanceId = byId("fix-device").value;
+  if (!instanceId) {
+    toast("Сначала выберите обнаруженную клавиатуру.");
+    return;
+  }
+  if (!confirm("Будет отключено энергосбережение USB и выполнен перезапуск клавиатуры. На время операции клавиатура перестанет отвечать. Продолжить?")) return;
+  const button = byId("fix-button");
+  const output = byId("fix-result");
+  button.disabled = true;
+  button.textContent = "Запрос UAC...";
+  output.classList.add("visible");
+  output.textContent = "Ожидание подтверждения прав администратора Windows...";
+  try {
+    const result = await invoke("apply_quick_fixes", { instanceId: instanceId });
+    output.textContent = result || "Команды исправления выполнены.";
+    toast("Команды исправления завершены.");
+    await runScan();
+    await runDiagnosis();
+  } catch (error) {
+    output.textContent = String(error);
+    showError(error);
+  } finally {
+    button.disabled = false;
+    button.textContent = "Исправить и перезапустить";
+  }
 }
-
-async function loadSettings() {
-    const settings = await invoke("load_proxy_settings");
-    for (const id of fields) {
-        if (id === "enabled") {
-            byId(id).checked = Boolean(settings.enabled);
-        } else {
-            byId(id).value = settings[id] ?? "";
-        }
-    }
-    updateEnabledState();
+async function getReport() {
+  return await invoke("export_report");
 }
-
-function setMetric(id, value) {
-    byId(id).textContent = value || "—";
+async function saveReport() {
+  try {
+    const result = await getReport();
+    toast("Отчёт сохранён: " + result.path);
+  } catch (error) {
+    showError(error);
+  }
 }
-
-async function runProxyTest() {
-    const button = byId("test-button");
-    button.disabled = true;
-    button.textContent = "Проверка...";
-    byId("result").className = "result visible";
-    byId("result-title").textContent = "Проверяем соединение";
-    byId("result-detail").textContent = "Измеряем задержку, определяем внешний IP и проверяем ChatGPT.";
+async function copyReport() {
+  try {
+    const result = await getReport();
     try {
-        const settings = collectSettings();
-        await invoke("save_proxy_settings", { settings });
-        const result = await invoke("test_proxy", { settings });
-        byId("result").className = "result visible " + (result.ok ? "good" : "bad");
-        byId("result-title").textContent = result.ok ? "Соединение работает" : "Есть проблемы с подключением";
-        setMetric("metric-ping", result.ping_ms == null ? "—" : result.ping_ms + " мс");
-        setMetric("metric-ip", result.ip);
-        setMetric("metric-location", [result.city, result.country].filter(Boolean).join(", "));
-        setMetric("metric-provider", result.provider);
-        setMetric("metric-chatgpt", result.chatgpt_status);
-        byId("result-detail").textContent = result.details;
+      await navigator.clipboard.writeText(result.content);
     } catch (error) {
-        showError(error);
-    } finally {
-        button.disabled = false;
-        button.textContent = "Проверить прокси";
+      const area = document.createElement("textarea");
+      area.value = result.content;
+      document.body.appendChild(area);
+      area.select();
+      document.execCommand("copy");
+      area.remove();
     }
+    toast("Отчёт сохранён и скопирован в буфер обмена.");
+  } catch (error) {
+    showError(error);
+  }
 }
-
-async function openChatGPT() {
-    const button = byId("open-button");
-    button.disabled = true;
-    button.textContent = "Подключение...";
-    try {
-        const settings = collectSettings();
-        await invoke("save_proxy_settings", { settings });
-        await invoke("open_chatgpt", { settings });
-    } catch (error) {
-        showError(error);
-        button.disabled = false;
-        button.textContent = "Открыть ChatGPT";
-    }
-}
-
-for (const id of fields) {
-    byId(id).addEventListener("input", scheduleSave);
-    byId(id).addEventListener("change", scheduleSave);
-}
-byId("test-button").addEventListener("click", runProxyTest);
-byId("open-button").addEventListener("click", openChatGPT);
-loadSettings().catch(showError);
+document.querySelectorAll(".tab").forEach(function(button) { button.addEventListener("click", function() { switchTab(button.dataset.tab); }); });
+document.querySelectorAll(".filter").forEach(function(button) {
+  button.addEventListener("click", function() {
+    activeFilter = button.dataset.filter;
+    document.querySelectorAll(".filter").forEach(function(item) { item.classList.toggle("active", item === button); });
+    renderDeviceList();
+  });
+});
+byId("device-search").addEventListener("input", renderDeviceList);
+byId("device-list").addEventListener("click", function(event) {
+  const item = event.target.closest(".device-item");
+  if (!item) return;
+  selectedId = item.dataset.instance;
+  renderDeviceList();
+  renderDeviceDetail();
+  const selector = byId("fix-device");
+  if (Array.from(selector.options).some(function(option) { return option.value === selectedId; })) selector.value = selectedId;
+});
+byId("scan-button").addEventListener("click", runScan);
+byId("list-refresh").addEventListener("click", runScan);
+byId("monitor-button").addEventListener("click", toggleMonitor);
+byId("diagnose-button").addEventListener("click", runDiagnosis);
+byId("fix-button").addEventListener("click", quickFix);
+byId("save-report").addEventListener("click", saveReport);
+byId("copy-report").addEventListener("click", copyReport);
+byId("log-filter").addEventListener("change", renderEventsPage);
+byId("clear-log").addEventListener("click", function() { logEvents = []; renderEventsPage(); });
+if (eventApi && eventApi.listen) eventApi.listen("usb-event", function(event) { addLog(event.payload); }).catch(showError);
+restoreEvents();
+runScan();
 </script>
 </body>
 </html>

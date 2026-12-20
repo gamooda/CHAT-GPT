@@ -1,4 +1,4 @@
-name: Windows Release
+name: Windows USB Diagnostics Release
 
 on:
   push:
@@ -13,43 +13,52 @@ jobs:
   build:
     runs-on: windows-latest
     steps:
-      - name: Checkout
+      - name: Получение исходников
         uses: actions/checkout@v4
 
-      - name: Install Rust
+      - name: Установка Rust
         uses: dtolnay/rust-toolchain@stable
         with:
           targets: x86_64-pc-windows-msvc
 
-      - name: Cache Rust dependencies
+      - name: Кэш Cargo
         uses: Swatinem/rust-cache@v2
 
-      - name: Build Windows executable
+      - name: Сборка Windows x64
         run: cargo build --release --target x86_64-pc-windows-msvc
 
-      - name: Package portable archive
+      - name: Упаковка ZIP
         shell: pwsh
         run: |
-          $stage = Join-Path $env:RUNNER_TEMP "ChatGPT.Desktop"
-          $executable = "target\x86_64-pc-windows-msvc\release\chatgpt-desktop.exe"
+          $stage = Join-Path $env:RUNNER_TEMP "USB-Diagnostics"
+          $executable = "target\x86_64-pc-windows-msvc\release\usb-diagnostics.exe"
           if (!(Test-Path $executable)) {
-            throw "Build output was not found"
+            throw "Файл usb-diagnostics.exe не найден"
           }
-          New-Item -ItemType Directory -Force -Path "$stage\cache" | Out-Null
-          Copy-Item $executable "$stage\ChatGPT.Desktop.exe" -Force
-          python -c "import zipfile; z=zipfile.ZipFile(r'$env:RUNNER_TEMP\ChatGPT.Desktop.zip','w',zipfile.ZIP_DEFLATED); z.write(r'$stage\ChatGPT.Desktop.exe','ChatGPT.Desktop.exe'); z.writestr('cache/',''); z.close()"
-          if (!(Test-Path "$env:RUNNER_TEMP\ChatGPT.Desktop.zip")) {
-            throw "Portable archive was not created"
+          New-Item -ItemType Directory -Force -Path $stage | Out-Null
+          Copy-Item $executable (Join-Path $stage "USB-Diagnostics.exe") -Force
+          @"
+          USB Diagnostics v0.1.3
+          Запустите USB-Diagnostics.exe в Windows 10/11 x64.
+          Для расширенных исправлений приложение запросит права администратора через UAC.
+          Для работы интерфейса требуется Microsoft Edge WebView2 Runtime.
+          Отчёт сохраняется рядом с USB-Diagnostics.exe в USB-Diagnostics-Report.txt.
+          "@ | Set-Content -Path (Join-Path $stage "README.txt") -Encoding UTF8
+          $archive = "USB-Diagnostics-v0.1.3-win-x64.zip"
+          Compress-Archive -Path (Join-Path $stage "*") -DestinationPath $archive -Force
+          if (!(Test-Path $archive)) {
+            throw "ZIP-архив не создан"
           }
 
-      - name: Publish GitHub Release
+      - name: Публикация GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v0.1.2
-          name: ChatGPT Desktop v0.1.2
+          tag_name: v0.1.3
+          name: USB Diagnostics v0.1.3
           target_commitish: main
-          files: ${{ runner.temp }}/ChatGPT.Desktop.zip
+          files: USB-Diagnostics-v0.1.3-win-x64.zip
           overwrite_files: true
           make_latest: true
+          generate_release_notes: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
