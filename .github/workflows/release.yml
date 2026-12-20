@@ -38,13 +38,13 @@ jobs:
           New-Item -ItemType Directory -Force -Path $stage | Out-Null
           Copy-Item $executable (Join-Path $stage "USB-Diagnostics.exe") -Force
           @"
-          USB Diagnostics v0.1.4
+          USB Diagnostics v0.1.5
           Запустите USB-Diagnostics.exe в Windows 10/11 x64.
           Для расширенных исправлений приложение запросит права администратора через UAC.
           Для работы интерфейса требуется Microsoft Edge WebView2 Runtime.
           Отчёт сохраняется рядом с USB-Diagnostics.exe в USB-Diagnostics-Report.txt.
           "@ | Set-Content -Path (Join-Path $stage "README.txt") -Encoding UTF8
-          $archive = "USB-Diagnostics-v0.1.4-win-x64.zip"
+          $archive = "USB-Diagnostics-v0.1.5-win-x64.zip"
           Compress-Archive -Path (Join-Path $stage "*") -DestinationPath $archive -Force
           if (!(Test-Path $archive)) {
             throw "ZIP-архив не создан"
@@ -53,16 +53,16 @@ jobs:
       - name: Привязка тега к собранному коммиту
         shell: pwsh
         run: |
-          git tag --force v0.1.4 $env:GITHUB_SHA
-          git push --force origin refs/tags/v0.1.4
+          git tag --force v0.1.5 $env:GITHUB_SHA
+          git push --force origin refs/tags/v0.1.5
 
       - name: Публикация GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v0.1.4
-          name: USB Diagnostics v0.1.4
+          tag_name: v0.1.5
+          name: USB Diagnostics v0.1.5
           target_commitish: main
-          files: USB-Diagnostics-v0.1.4-win-x64.zip
+          files: USB-Diagnostics-v0.1.5-win-x64.zip
           overwrite_files: true
           make_latest: true
           generate_release_notes: true
