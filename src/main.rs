@@ -6,6 +6,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::process::Command;
+#[cfg(target_os = "windows")]
+use std::os::windows::process::CommandExt;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -87,6 +89,13 @@ struct ReportResult {
 struct MonitorState {
     running: Arc<AtomicBool>,
     events: Arc<Mutex<Vec<LogEvent>>>,
+}
+
+fn hidden_command(program: &str) -> Command {
+    let mut command = Command::new(program);
+    #[cfg(target_os = "windows")]
+    command.creation_flags(0x08000000);
+    command
 }
 
 const SCAN_SCRIPT: &str = r#"
@@ -183,7 +192,7 @@ foreach ($item in $all) {
     $isKeyboard = $keyboardMap.ContainsKey($id) -or $class -match '^(?i:Keyboard)$' -or $name -match '(?i)A4Tech|KR-3|keyboard|клавиат'
     $isFocus = $name -match '(?i)A4Tech|KR-3|USB Input Device' -or $manufacturer -match '(?i)A4Tech'
     $isUsb = $id -match '^(?i:USB)\\' -or $class -match '^(?i:USB)$'
-    $isHub = $isUsb -and $name -match '(?i)hub|root|концентратор'
+    $isHub = $isUsb -and ($name -match '(?i)hub|root|концентратор' -or [string]$item.Service -match '(?i)^USBHUB')
     $isController = $name -match '(?i)host controller|USB controller|xHCI|EHCI|OHCI|контроллер USB'
     $powerSaving = $null
     $registryPath = 'HKLM:\SYSTEM\CurrentControlSet\Enum\' + $id + '\Device Parameters'
@@ -394,7 +403,7 @@ fn now_string() -> String {
 fn run_powershell(script: &str) -> Result<String, String> {
     #[cfg(target_os = "windows")]
     {
-        let output = Command::new("powershell.exe")
+        let output = hidden_command("powershell.exe")
             .args([
                 "-NoLogo",
                 "-NoProfile",
@@ -728,51 +737,265 @@ fn apply_quick_fixes(instance_id: String) -> Result<String, String> {
     let by_id = devices.iter().map(|device| (device.instance_id.as_str(), device)).collect::<HashMap<_, _>>();
     let target = by_id.get(instance_id.as_str()).ok_or_else(|| "Выбранное устройство больше не найдено. Выполните сканирование.".to_string())?;
     if !(target.is_keyboard || target.is_focus) {
-        return Err("Быстрое исправление разрешено только для обнаруженной клавиатуры.".to_string());
+        return Err("Исправление доступно только для выбранной клавиатуры или USB Input Device с фокусом.".to_string());
     }
-    let mut ids = vec![instance_id.clone()];
-    let mut parent = target.parent_instance_id.clone();
-    for _ in 0..8 {
-        let Some(parent_id) = parent else {
+    if !target.present {
+        return Err("Клавиатура сейчас отсутствует в дереве PnP. Подключите её и выполните повторное сканирование.".to_string());
+    }
+    if !(target.instance_id.starts_with("HID\\") || target.instance_id.starts_with("USB\\")) {
+        return Err("Защитная проверка не разрешила перезапуск: неизвестный тип устройства.".to_string());
+    }
+    if matches!(target.class.as_str(), "DiskDrive" | "SCSIAdapter" | "Display" | "Media" | "AudioEndpoint")
+        || target.name.to_lowercase().contains("audio")
+        || target.name.to_lowercase().contains("sound")
+        || target.name.to_lowercase().contains("display")
+        || target.name.to_lowercase().contains("video")
+    {
+        return Err("Защитная проверка заблокировала операцию для критически важного системного устройства.".to_string());
+    }
+
+    let mut branch_ids = vec![target.instance_id.clone()];
+    let mut current_parent = target.parent_instance_id.clone();
+    let mut safe_hub: Option<String> = None;
+    for _ in 0..10 {
+        let Some(parent_id) = current_parent else {
             break;
         };
-        if let Some(device) = by_id.get(parent_id.as_str()) {
-            if device.is_hub || device.is_usb {
-                ids.push(parent_id.clone());
-            }
-            parent = device.parent_instance_id.clone();
-        } else {
+        let Some(parent_device) = by_id.get(parent_id.as_str()) else {
+            break;
+        };
+        if parent_device.is_controller {
             break;
         }
+        branch_ids.push(parent_id.clone());
+        if parent_device.is_hub {
+            let external_hub = parent_device.instance_id.starts_with("USB\\VID_")
+                && parent_device.instance_id.contains("&PID_")
+                && !parent_device.instance_id.to_uppercase().contains("ROOT_HUB")
+                && !parent_device.is_controller
+                && parent_device.class.eq_ignore_ascii_case("USB")
+                && !parent_device.name.to_lowercase().contains("controller");
+            if external_hub {
+                let children = devices
+                    .iter()
+                    .filter(|device| device.present && device.parent_instance_id.as_deref() == Some(parent_device.instance_id.as_str()))
+                    .collect::<Vec<_>>();
+                let isolated_child = children.len() == 1
+                    && branch_ids.iter().any(|id| id == &children[0].instance_id);
+                if isolated_child {
+                    safe_hub = Some(parent_device.instance_id.clone());
+                }
+            }
+            break;
+        }
+        current_parent = parent_device.parent_instance_id.clone();
     }
-    ids.sort();
-    ids.dedup();
-    let ids_json = serde_json::to_string(&ids).map_err(|error| error.to_string())?;
+
+    let mut power_ids = vec![target.instance_id.clone()];
+    if let Some(hub_id) = &safe_hub {
+        power_ids.push(hub_id.clone());
+    }
+    power_ids.sort();
+    power_ids.dedup();
+
+    let ids_json = serde_json::to_string(&power_ids).map_err(|error| error.to_string())?;
+    let branch_json = serde_json::to_string(&branch_ids).map_err(|error| error.to_string())?;
     let encoded_ids = base64::engine::general_purpose::STANDARD.encode(ids_json.as_bytes());
+    let encoded_branch = base64::engine::general_purpose::STANDARD.encode(branch_json.as_bytes());
     let encoded_target = base64::engine::general_purpose::STANDARD.encode(instance_id.as_bytes());
+    let encoded_hub = base64::engine::general_purpose::STANDARD.encode(safe_hub.as_deref().unwrap_or("").as_bytes());
     let output_path = std::env::temp_dir().join(format!("usb-diagnostics-fix-{}.txt", Local::now().timestamp_millis()));
     let output_path_ps = ps_quote(&output_path.to_string_lossy());
+
     let script = format!(
-        "$ErrorActionPreference='Stop'; $ids=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('{encoded_ids}')) | ConvertFrom-Json; $target=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('{encoded_target}')); $log=New-Object System.Collections.Generic.List[string]; try {{ foreach($id in $ids) {{ $path='HKLM:\\SYSTEM\\CurrentControlSet\\Enum\\'+[string]$id+'\\Device Parameters'; if(Test-Path -LiteralPath $path) {{ New-ItemProperty -LiteralPath $path -Name 'SelectiveSuspendEnabled' -Value 0 -PropertyType DWord -Force | Out-Null; New-ItemProperty -LiteralPath $path -Name 'EnhancedPowerManagementEnabled' -Value 0 -PropertyType DWord -Force | Out-Null; $log.Add('Энергосбережение отключено: '+[string]$id) }} }}; powercfg.exe /SETACVALUEINDEX SCHEME_CURRENT SUB_USB USBSELECTIVESETTING 0 | Out-Null; $ac=$LASTEXITCODE; powercfg.exe /SETDCVALUEINDEX SCHEME_CURRENT SUB_USB USBSELECTIVESETTING 0 | Out-Null; $dc=$LASTEXITCODE; powercfg.exe /SETACTIVE SCHEME_CURRENT | Out-Null; $log.Add('Выборочное приостановление USB отключено для сети и батареи.'); if($ac -ne 0 -or $dc -ne 0) {{ $log.Add('Не удалось изменить один из параметров powercfg.') }}; $restart=& pnputil.exe /restart-device $target 2>&1 | Out-String; $log.Add('Перезапуск клавиатуры: '+$restart.Trim()); [IO.File]::WriteAllText('{output_path_ps}', ($log -join [Environment]::NewLine), (New-Object Text.UTF8Encoding $false)); }} catch {{ [IO.File]::WriteAllText('{output_path_ps}', $_.ToString(), (New-Object Text.UTF8Encoding $false)); exit 1 }}",
+        r#"$ErrorActionPreference='Stop'
+$log=New-Object System.Collections.Generic.List[string]
+$target=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('{encoded_target}'))
+$ids=@([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('{encoded_ids}')) | ConvertFrom-Json)
+$branchIds=@([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('{encoded_branch}')) | ConvertFrom-Json)
+$hub=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('{encoded_hub}'))
+$registryBackup=New-Object System.Collections.Generic.List[object]
+$oldAc=$null
+$oldDc=$null
+$powerChanged=$false
+$targetDisableAttempted=$false
+$hubDisableAttempted=$false
+function Invoke-HiddenExe([string]$FilePath,[string[]]$Arguments) {{
+    $process=Start-Process -FilePath $FilePath -ArgumentList $Arguments -WindowStyle Hidden -Wait -PassThru
+    if ($process.ExitCode -ne 0) {{
+        throw ($FilePath + ' завершился с кодом ' + $process.ExitCode)
+    }}
+}}
+function Test-KeyboardReady {{
+    $device=Get-PnpDevice -InstanceId $target -ErrorAction SilentlyContinue
+    return ($null -ne $device -and [string]$device.Status -eq 'OK')
+}}
+try {{
+    if ($target -notmatch '^(?i:HID|USB)\\' -or $target -match '(?i)ROOT_HUB|HOST_CONTROLLER') {{
+        throw 'Защитная проверка отклонила идентификатор устройства.'
+    }}
+    $targetDevice=Get-PnpDevice -InstanceId $target -ErrorAction Stop
+    if ($targetDevice.Class -match '^(?i:DiskDrive|SCSIAdapter|Display|Media|AudioEndpoint)$' -or $targetDevice.FriendlyName -match '(?i)disk|volume|audio|sound|display|video|storage|контроллер|диск|звук|видео') {{
+        throw 'Защитная проверка запретила изменение критически важного устройства.'
+    }}
+    foreach($id in $ids) {{
+        $path='HKLM:\SYSTEM\CurrentControlSet\Enum\'+[string]$id+'\Device Parameters'
+        if(Test-Path -LiteralPath $path) {{
+            $values=@{{}}
+            foreach($name in @('SelectiveSuspendEnabled','EnhancedPowerManagementEnabled')) {{
+                $old=Get-ItemPropertyValue -LiteralPath $path -Name $name -ErrorAction SilentlyContinue
+                $values[$name]=[PSCustomObject]@{{exists=($null -ne $old);value=$old}}
+            }}
+            $registryBackup.Add([PSCustomObject]@{{path=$path;values=$values}})
+            foreach($name in @('SelectiveSuspendEnabled','EnhancedPowerManagementEnabled')) {{
+                if($values[$name].exists) {{
+                    Set-ItemProperty -LiteralPath $path -Name $name -Value 0 -ErrorAction Stop
+                }} else {{
+                    New-ItemProperty -LiteralPath $path -Name $name -Value 0 -PropertyType DWord -Force -ErrorAction Stop | Out-Null
+                }}
+            }}
+            $log.Add('Энергосбережение отключено для устройства: '+[string]$id)
+        }}
+    }}
+    $queryOut=Join-Path $env:TEMP ('usb-diagnostics-power-'+[guid]::NewGuid().ToString()+'.txt')
+    $queryErr=Join-Path $env:TEMP ('usb-diagnostics-power-error-'+[guid]::NewGuid().ToString()+'.txt')
+    Start-Process -FilePath 'powercfg.exe' -ArgumentList @('/query','SCHEME_CURRENT','SUB_USB','USBSELECTIVESETTING') -WindowStyle Hidden -Wait -PassThru -RedirectStandardOutput $queryOut -RedirectStandardError $queryErr | Out-Null
+    $powerText=''
+    if(Test-Path $queryOut) {{ $powerText += Get-Content -LiteralPath $queryOut -Raw }}
+    if(Test-Path $queryErr) {{ $powerText += Get-Content -LiteralPath $queryErr -Raw }}
+    Remove-Item -LiteralPath $queryOut,$queryErr -Force -ErrorAction SilentlyContinue
+    $indexes=@([regex]::Matches($powerText,'0x([0-9a-fA-F]{{8}})') | ForEach-Object {{ [Convert]::ToInt32($_.Groups[1].Value,16) }})
+    if($indexes.Count -lt 2) {{ throw 'Не удалось безопасно прочитать исходные параметры USB Selective Suspend.' }}
+    $oldAc=$indexes[$indexes.Count-2]
+    $oldDc=$indexes[$indexes.Count-1]
+    $powerChanged=$true
+    Invoke-HiddenExe 'powercfg.exe' @('/SETACVALUEINDEX','SCHEME_CURRENT','SUB_USB','USBSELECTIVESETTING','0')
+    Invoke-HiddenExe 'powercfg.exe' @('/SETDCVALUEINDEX','SCHEME_CURRENT','SUB_USB','USBSELECTIVESETTING','0')
+    Invoke-HiddenExe 'powercfg.exe' @('/SETACTIVE','SCHEME_CURRENT')
+    $log.Add('USB Selective Suspend отключён для сети и батареи.')
+    $targetDisableAttempted=$true
+    try {{
+        Disable-PnpDevice -InstanceId $target -Confirm:$false -ErrorAction Stop
+        $log.Add('Клавиатура отключена программно.')
+    }} catch {{
+        $log.Add('Не удалось выполнить Disable-PnpDevice: '+$_.Exception.Message)
+    }}
+    Start-Sleep -Milliseconds 850
+    try {{
+        Enable-PnpDevice -InstanceId $target -Confirm:$false -ErrorAction Stop
+        $log.Add('Клавиатура повторно включена.')
+    }} catch {{
+        $log.Add('Повторное включение клавиатуры завершилось ошибкой: '+$_.Exception.Message)
+    }}
+    Start-Sleep -Seconds 2
+    $ready=Test-KeyboardReady
+    if(!$ready) {{
+        $log.Add('Клавиатура не восстановила статус OK. Выполняется скрытый PnP-перезапуск.')
+        try {{
+            Invoke-HiddenExe 'pnputil.exe' @('/restart-device',$target)
+        }} catch {{
+            $log.Add('PnP-перезапуск клавиатуры: '+$_.Exception.Message)
+        }}
+        Start-Sleep -Seconds 2
+        $ready=Test-KeyboardReady
+    }}
+    if(!$ready -and $hub) {{
+        $hubDevice=Get-PnpDevice -InstanceId $hub -ErrorAction SilentlyContinue
+        $safeHubId=($hub -match '^(?i:USB\\VID_[0-9A-F]{{4}}&PID_[0-9A-F]{{4}})' -and $hub -notmatch '(?i)ROOT_HUB|HOST_CONTROLLER')
+        $hubNameSafe=($null -ne $hubDevice -and $hubDevice.Class -eq 'USB' -and $hubDevice.FriendlyName -match '(?i)hub|концентратор' -and $hubDevice.FriendlyName -notmatch '(?i)controller|xHCI|EHCI|OHCI')
+        if($safeHubId -and $hubNameSafe) {{
+            $presentDevices=@(Get-PnpDevice -PresentOnly -ErrorAction SilentlyContinue)
+            $children=@()
+            foreach($candidate in $presentDevices) {{
+                $parent=(Get-PnpDeviceProperty -InstanceId $candidate.InstanceId -KeyName 'DEVPKEY_Device_Parent' -ErrorAction SilentlyContinue).Data
+                if([string]$parent -eq $hub) {{
+                    $children += $candidate
+                }}
+            }}
+            $isolated=($children.Count -eq 1 -and $branchIds -contains [string]$children[0].InstanceId)
+            if($isolated) {{
+                $log.Add('Клавиатура не отвечает. Выполняется мягкий перезапуск изолированного родительского USB-хаба.')
+                $hubDisableAttempted=$true
+                try {{
+                    Disable-PnpDevice -InstanceId $hub -Confirm:$false -ErrorAction Stop
+                    Start-Sleep -Milliseconds 900
+                }} finally {{
+                    try {{
+                        Enable-PnpDevice -InstanceId $hub -Confirm:$false -ErrorAction Stop
+                    }} catch {{
+                        $log.Add('Ошибка повторного включения USB-хаба: '+$_.Exception.Message)
+                        try {{ Invoke-HiddenExe 'pnputil.exe' @('/restart-device',$hub) }} catch {{ $log.Add($_.Exception.Message) }}
+                    }}
+                }}
+                Start-Sleep -Seconds 2
+                try {{ Enable-PnpDevice -InstanceId $target -Confirm:$false -ErrorAction Stop }} catch {{}}
+                Start-Sleep -Seconds 2
+                $ready=Test-KeyboardReady
+            }} else {{
+                $log.Add('Перезапуск USB-хаба пропущен: на нём обнаружено несколько устройств или дочернее устройство не совпало с веткой клавиатуры.')
+            }}
+        }} else {{
+            $log.Add('Перезапуск USB-хаба пропущен: родитель не является безопасным внешним USB-концентратором.')
+        }}
+    }}
+    if(!$ready) {{
+        throw 'Клавиатура не восстановила состояние OK после перезапуска. Выполняется откат настроек.'
+    }}
+    $log.Add('Клавиатура снова определяется Windows со статусом OK.')
+}} catch {{
+    $log.Add('ОШИБКА: '+$_.Exception.Message)
+    $log.Add('Запущен автоматический откат и повторное включение устройств.')
+    if($hubDisableAttempted) {{
+        try {{ Enable-PnpDevice -InstanceId $hub -Confirm:$false -ErrorAction Stop; $log.Add('Родительский USB-хаб повторно включён.') }} catch {{ $log.Add('Не удалось включить USB-хаб: '+$_.Exception.Message); try {{ Invoke-HiddenExe 'pnputil.exe' @('/restart-device',$hub) }} catch {{ $log.Add($_.Exception.Message) }} }}
+    }}
+    if($targetDisableAttempted) {{
+        try {{ Enable-PnpDevice -InstanceId $target -Confirm:$false -ErrorAction Stop; $log.Add('Клавиатура повторно включена при откате.') }} catch {{ $log.Add('Не удалось включить клавиатуру: '+$_.Exception.Message) }}
+        try {{ Invoke-HiddenExe 'pnputil.exe' @('/restart-device',$target) }} catch {{ $log.Add('Резервный перезапуск клавиатуры: '+$_.Exception.Message) }}
+    }}
+    foreach($entry in $registryBackup) {{
+        foreach($name in @('SelectiveSuspendEnabled','EnhancedPowerManagementEnabled')) {{
+            $saved=$entry.values[$name]
+            try {{
+                if($saved.exists) {{
+                    New-ItemProperty -LiteralPath $entry.path -Name $name -Value $saved.value -PropertyType DWord -Force -ErrorAction Stop | Out-Null
+                }} else {{
+                    Remove-ItemProperty -LiteralPath $entry.path -Name $name -ErrorAction SilentlyContinue
+                }}
+            }} catch {{ $log.Add('Не удалось восстановить параметр '+$name+': '+$_.Exception.Message) }}
+        }}
+    }}
+    if($powerChanged) {{
+        if($null -ne $oldAc) {{ try {{ Invoke-HiddenExe 'powercfg.exe' @('/SETACVALUEINDEX','SCHEME_CURRENT','SUB_USB','USBSELECTIVESETTING',[string]$oldAc) }} catch {{ $log.Add($_.Exception.Message) }} }}
+        if($null -ne $oldDc) {{ try {{ Invoke-HiddenExe 'powercfg.exe' @('/SETDCVALUEINDEX','SCHEME_CURRENT','SUB_USB','USBSELECTIVESETTING',[string]$oldDc) }} catch {{ $log.Add($_.Exception.Message) }} }}
+        try {{ Invoke-HiddenExe 'powercfg.exe' @('/SETACTIVE','SCHEME_CURRENT') }} catch {{ $log.Add($_.Exception.Message) }}
+    }}
+    $log.Add('Операция завершена в безопасном режиме. Проверьте состояние клавиатуры.')
+}}
+[IO.File]::WriteAllText('{output_path_ps}',($log -join [Environment]::NewLine),(New-Object Text.UTF8Encoding $false))
+"#
     );
+
     let encoded_script = encode_powershell(&script);
     let launcher = format!(
-        "$p=Start-Process -FilePath 'powershell.exe' -Verb RunAs -Wait -PassThru -ArgumentList '-NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand {encoded_script}'; exit $p.ExitCode"
+        "$ErrorActionPreference='Stop'; $p=Start-Process -FilePath 'powershell.exe' -Verb RunAs -WindowStyle Hidden -Wait -PassThru -ArgumentList '-NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand {encoded_script}'; exit $p.ExitCode"
     );
-    let output = Command::new("powershell.exe")
+    let output = hidden_command("powershell.exe")
         .args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", &launcher])
         .output()
         .map_err(|error| format!("Не удалось запросить права администратора: {error}"))?;
+
     if !output.status.success() {
         let _ = std::fs::remove_file(&output_path);
         let error = String::from_utf8_lossy(&output.stderr).trim().to_string();
         return Err(if error.is_empty() {
-            "Операция отменена или PowerShell завершился с ошибкой. Проверьте запрос UAC.".to_string()
+            "Операция отменена или запрос UAC отклонён. Устройства не должны оставаться отключёнными.".to_string()
         } else {
             error
         });
     }
-    let result = std::fs::read_to_string(&output_path).map_err(|error| format!("Не удалось прочитать результат исправления: {error}"))?;
+
+    let result = std::fs::read_to_string(&output_path)
+        .map_err(|error| format!("Не удалось прочитать результат исправления: {error}"))?;
     let _ = std::fs::remove_file(&output_path);
     Ok(result)
 }
