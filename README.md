@@ -1,4 +1,4 @@
-# USB Diagnostics v0.1.4
+# USB Diagnostics v0.1.5
 
 Компактная утилита Windows для поиска причин отключения USB-устройств и HID-клавиатур, включая A4Tech KR-3.
 
