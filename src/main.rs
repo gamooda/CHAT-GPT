@@ -378,10 +378,8 @@ async fn monitor_loop(
         if !running.load(Ordering::Relaxed) {
             break;
         }
-        let (device_result, event_result) = tokio::join!(
-            run_guarded(device_busy.clone(), Duration::from_secs(2), collect_devices),
-            run_guarded(event_busy.clone(), Duration::from_secs(2), || collect_events(180, 100))
-        );
+        let device_result = run_guarded(device_busy.clone(), Duration::from_secs(2), collect_devices).await;
+        let event_result = run_guarded(event_busy.clone(), Duration::from_secs(2), || collect_events(180, 100)).await;
         match device_result {
             Ok(devices) => {
                 let mut next = HashMap::<String, String>::new();
