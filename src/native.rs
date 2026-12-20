@@ -206,7 +206,7 @@ unsafe fn enumerate_class(guid: &GUID, output: &mut HashMap<String, Device>) -> 
             is_focus,
             is_hub,
             is_controller,
-            power_saving: power_saving(&instance_id),
+            power_saving: if is_keyboard || is_focus || is_hub { power_saving(&instance_id) } else { None },
         });
     }
     SetupDiDestroyDeviceInfoList(set);
