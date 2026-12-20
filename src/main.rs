@@ -201,33 +201,6 @@ fn run_powershell(script: &str) -> Result<(), String> {
     }
 }
 
-fn collect_devices() -> Result<Vec<Device>, String> {
-    let output = run_powershell(SCAN_SCRIPT)?;
-    serde_json::from_str::<Vec<Device>>(&output)
-        .map_err(|error| format!("Не удалось разобрать список PnP-устройств: {error}. Ответ: {}", output.chars().take(500).collect::<String>()))
-}
-
-fn collect_events() -> Result<Vec<LogEvent>, String> {
-    let output = run_powershell(EVENTS_SCRIPT)?;
-    let value: Value = serde_json::from_str(&output)
-        .map_err(|error| format!("Не удалось разобрать журнал событий: {error}"))?;
-    let mut result = Vec::new();
-    if let Some(items) = value.as_array() {
-        for item in items {
-            if let Ok(event) = serde_json::from_value::<LogEvent>(item.clone()) {
-                result.push(event);
-            }
-        }
-    }
-    Ok(result)
-}
-
-fn collect_power() -> Result<PowerStatus, String> {
-    let output = run_powershell(POWER_SCRIPT)?;
-    serde_json::from_str::<PowerStatus>(&output)
-        .map_err(|error| format!("Не удалось прочитать параметры энергосбережения USB: {error}"))
-}
-
 fn build_diagnosis() -> Result<Diagnosis, String> {
     let devices = collect_devices()?;
     let events = collect_events(86400, 120).unwrap_or_else(|error| vec![synthetic_event("Ошибка", "Журнал Windows", error, None)]);
